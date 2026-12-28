@@ -4,7 +4,7 @@ Package {
     entry: "tiny.main"
     ffi: Ffi {
         symbols: ["tiny_start", "tiny_fd", "tiny_do", "tiny_take", "tiny_ended"]
-        macos: Link { c_sources: ["web.m"], c_flags: ["-fobjc-arc", "-O2"], frameworks: ["AppKit", "WebKit", "UserNotifications", "PDFKit", "Security", "LocalAuthentication", "UniformTypeIdentifiers"], libs: ["sqlite3"] }
+        macos: Link { c_sources: ["web.m"], c_flags: ["-fobjc-arc", "-O2"], frameworks: ["AppKit", "WebKit", "UserNotifications", "PDFKit", "Security", "LocalAuthentication", "UniformTypeIdentifiers", "Carbon", "IOKit"], libs: ["sqlite3"] }
     }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

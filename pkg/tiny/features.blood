@@ -28,6 +28,15 @@ fn Change.may(c: Change) -> str {
     if c.face_js != "" { all.push("work the browser itself: see your tabs, press its buttons and use your other features") }
     if c.history { all.push("see your history") }
     if !c.programs.is_empty() { all.push("run ${std.text.join(c.programs, ", ")} on your Mac, which can go online and save to Downloads") }
+    if !c.live.is_empty() { all.push("RUN ${std.text.join(c.live, ", ")} ON YOUR MAC, with all that you can do there yourself: read, change and delete your files, and go online. Only what is typed into its own page gets there") }
+    if !c.packages.is_empty() { all.push("use code by others, from npm: ${std.text.join(c.packages, ", ")}") }
+    if c.can.contains("folders") { all.push("read, change and move to the Trash what is in folders that you choose") }
+    if c.can.contains("camera") { all.push("use your camera") }
+    if c.can.contains("microphone") { all.push("use your microphone") }
+    if c.can.contains("system") { all.push("see how busy your Mac is") }
+    if c.can.contains("open") { all.push("open pages by itself, without a click") }
+    if c.can.contains("hotkeys") { all.push("have a shortcut that works in every app") }
+    if c.can.contains("apps") { all.push("see which apps you have, and open them") }
     if !c.hosts.is_empty() { all.push("send and get data from ${std.text.join(c.hosts, ", ")}") }
     if !c.reads.is_empty() { all.push("read ${std.text.join(c.reads, ", ")} with your sign-ins, also when you aren’t looking") }
     if c.can.contains("styles") { all.push("change how sites look") }
@@ -42,10 +51,13 @@ fn Change.may(c: Change) -> str {
     if all.is_empty() { "" } else { "It can ${std.text.join(all, "; ")}." }
 }
 
+/// What the window needs to know for a page of a feature's own: where it lies, and what it may do.
+fn Change.reach(c: Change, data: str) -> str { "\"dir\":${quoted("$data/changes/${c.id}")},\"may\":[${std.text.join([quoted(x) for x in c.can], ",")}],\"live\":[${std.text.join([quoted(x) for x in c.live], ",")}],\"packages\":[${std.text.join([quoted(x) for x in c.packages], ",")}]" }
+
 fn Tiny.reply(b: Tiny, n: u32, ok: bool, v: str) needs { Web } { let _ = b; face_js("__reply($n,$ok,$v)") }
 
 /// A feature asks for something. It must be the one it says it is, and may only have what it was allowed.
-fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env } {
+fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env, std.sys.Random } {
     let (id, n) = (number_of(q, "f"), number_of(q, "n"))
     let i = b.changes.find_index({ c => c.id == id && !c.off && c.token != "" && c.token == text_of(q, "t") }) ?? { return b.reply(n, false, quoted("This feature isn’t on.")) }
     let v = text_of(q, "v")
@@ -94,15 +106,36 @@ fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env
             if !b.changes[i].programs.any({ x => x == p }) || !is_program(p) { return b.reply(n, false, quoted("$p isn’t in \"programs\" of change.json.")) }
             b.run(move Run { feature: id, n, program: p, args: (q.get("args") ?? std.json.Value.Null).encode() })
         }
+        // Without a click of the person, and only by a feature that was allowed to.
+        "open" => if b.changes[i].can.contains("open") && place_for(v, b.settings.search).starts_with("http") { b.open(place_for(v, b.settings.search), !is_on(q, "behind")); b.reply(n, true, "true") } else { b.reply(n, false, quoted("\"open\" isn’t in \"can\" of change.json.")) }
         "appicon" => if b.changes[i].can.contains("appicon") { say("{\"do\":\"icon!\",\"v\":${quoted(v)}}"); b.reply(n, true, "true") } else { b.reply(n, false, quoted("\"appicon\" isn’t in \"can\" of change.json.")) }
         "menubar" | "popout" | "capture" | "notify" | "copy" | "claude" => {
             let what = text_of(q, "what")
             let needs_ = match what { "popout" => "windows", "copy" => "clipboard", _ => what }.clone()
             if !b.changes[i].can.contains(needs_) { return b.reply(n, false, quoted("\"$needs_\" isn’t in \"can\" of change.json.")) }
             if what == "claude" { return b.help_with(n, v, text_of(q, "text")) }
+            if what != "capture" && is_on(q.get("d") ?? std.json.Value.Null, "applet") && b.changes[i].applet == "" { return b.reply(n, false, quoted("There is no applet.html.")) }
             let d = (q.get("d") ?? std.json.Value.Null).encode()
-            say("{\"do\":\"$what\",\"tag\":\"$n\",\"key\":\"$id:${text_of(q, "key")}\",\"name\":${quoted(b.changes[i].name)},\"id\":${number_of(q, "tab")},\"v\":${quoted(v)},\"d\":${if d == "null" { "{}" } else { d }}}")
+            say("{\"do\":\"$what\",\"tag\":\"$n\",\"key\":\"$id:${text_of(q, "key")}\",\"name\":${quoted(b.changes[i].name)},\"id\":${number_of(q, "tab")},\"v\":${quoted(v)},${b.changes[i].reach(b.data)},\"d\":${if d == "null" { "{}" } else { d }}}")
             if what != "capture" { b.reply(n, true, "true") }
+        }
+        "pane" => {
+            if b.changes[i].applet == "" { return b.reply(n, false, quoted("There is no applet.html.")) }
+            say("{\"do\":\"pane\",\"key\":${quoted("$id:pane${text_of(q, "key")}")},${b.changes[i].reach(b.data)},\"d\":${(q.get("d") ?? std.json.Value.Null).encode()}}")
+            b.reply(n, true, "true")
+        }
+        "toapplet" => {
+            if !b.changes[i].live.is_empty() { return b.reply(n, false, quoted("An applet with live programs is sealed: nothing can be sent to it.")) }
+            say("{\"do\":\"toapplet\",\"key\":${quoted("$id:${text_of(q, "key")}")},\"v\":${quoted(v)}}")
+            b.reply(n, true, "true")
+        }
+        "folder" | "busy" | "hotkey" | "apps" | "openapp" | "front" => {
+            let what = text_of(q, "what")
+            let needs_ = match what { "folder" => "folders", "busy" => "system", "hotkey" => "hotkeys", _ => "apps" }.clone()
+            let can: view Vec<str> = b.changes[i].can
+            if what == "front" { if !(can.contains("hotkeys") || can.contains("menubar") || can.contains("windows")) { return b.reply(n, false, quoted("\"hotkeys\", \"menubar\" or \"windows\" must be in \"can\" of change.json.")) }; say("{\"do\":\"front\"}"); return b.reply(n, true, "true") }
+            if !can.contains(needs_) { return b.reply(n, false, quoted("\"$needs_\" isn’t in \"can\" of change.json.")) }
+            say("{\"do\":\"$what\",\"tag\":\"$n\",\"key\":${quoted("$id:$v")},\"name\":${quoted(b.changes[i].name)},\"dir\":${quoted("${b.data}/changes/$id")},\"v\":${quoted(v)},\"d\":${(q.get("d") ?? std.json.Value.Null).encode()}}")
         }
         "save" => say("{\"do\":\"save\",\"tag\":\"$n\",\"name\":${quoted(text_of(q, "name"))},\"v\":${quoted(v)},\"base64\":${is_on(q, "base64")}}")
         "reveal" => { say("{\"do\":\"reveal\",\"v\":${quoted(v)}}"); b.reply(n, true, "true") }
@@ -121,6 +154,7 @@ fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env
 
 /// A feature asks the person's Claude something. It has no tools there, and nothing but its words comes back.
 fn Tiny.help_with(mut b: Tiny, n: u32, about: str, text: str) needs { Web, std.sys.Fs } {
+    if b.settings.shut(.Read) { return b.reply(n, true, "{\"code\":1,\"output\":${quoted(ONLY_HERE)}}") }
     if b.settings.elsewhere() {
         let m = b.settings.pick(.Read).there()
         if m == "" { return b.reply(n, true, "{\"code\":1,\"output\":\"Choose a model first: Settings, Models.\"}") }
@@ -193,30 +227,28 @@ fn last_words(s: str) -> str { let t = s.trim(); if t.len() > 400 { "…${t[t.fl
 
 /// Pages that were open, newest first.
 fn Tiny.look_back(b: Tiny, words: str, most: u32) -> str needs { std.sys.Fs } {
-    let all = (std.sys.Fs.read_text("${b.data}/history.jsonl") ?? "").split("\n")
     let want = std.text.lower(words)
     let out: Vec<str> = []
-    let i = all.len()
-    while i > 0 && out.len() < std.num.min(most.to_u64(), 1000) { i -= 1; if all[i] != "" && (want == "" || std.text.lower(all[i]).contains(want)) { out.push(all[i].clone()) } }
+    let i = b.past.len()
+    while i > 0 && out.len() < std.num.min(most.to_u64(), 1000) { i -= 1; if want == "" || std.text.lower(b.past[i]).contains(want) { out.push(b.past[i].clone()) } }
     "[${std.text.join(out, ",")}]"
 }
-fn visited(data: str, url: str, title: str) needs { std.sys.Fs, std.sys.Clock } {
+fn Tiny.visited(mut b: Tiny, url: str, title: str) needs { std.sys.Clock } {
     if !url.starts_with("http") { return }
-    let fd = std.sys.Fs.open("$data/history.jsonl", .Append) ?? return
-    let _ = try std.sys.Fs.write_all(fd, std.bytes.of_str("{\"url\":${quoted(url)},\"title\":${quoted(title)},\"at\":${std.sys.Clock.wall().ns / 1_000_000}}\n"))
-    std.sys.Fs.close_quiet(move fd)
+    b.past.push("{\"url\":${quoted(url)},\"title\":${quoted(title)},\"at\":${std.sys.Clock.wall().ns / 1_000_000}}")
+    b.past_new = true
 }
 
 /// The tabs, for the next time.
-fn Tiny.keep_tabs(mut b: Tiny) needs { std.sys.Fs } {
+fn Tiny.keep_tabs(mut b: Tiny) needs { std.sys.Fs, std.sys.Random } {
     let now = "[${std.text.join([("{\"key\":\"${t.key}\",\"url\":${quoted(t.url)},\"title\":${quoted(t.title)},\"muted\":${t.muted},\"named\":${quoted(t.named)},\"front\":${t.id == b.active}}") for t in b.tabs if t.url != "" && !t.private], ",")}]"
     if now == b.kept_tabs { return }
     b.kept_tabs = now.clone()
-    let _ = try std.sys.Fs.write_atomic("${b.data}/tabs.json", std.bytes.of_str(now))
+    let _ = keep_sealed(b.data, b.seal, "tabs", now)
 }
 /// Tabs from the last time come back asleep: a page is only loaded once somebody looks at it.
-fn Tiny.bring_back(mut b: Tiny) needs { Web, std.sys.Fs } {
-    let all = std.json.Value.parse(std.sys.Fs.read_text("${b.data}/tabs.json") ?? "[]") ?? std.json.Value.Null
+fn Tiny.bring_back(mut b: Tiny) needs { Web, std.sys.Fs, std.sys.Random } {
+    let all = std.json.Value.parse(read_sealed(b.data, b.seal, "tabs", "tabs.json")) ?? std.json.Value.Null
     let front = 0u32
     for i in 0..all.len() {
         let v = all.at_view(i) ?? continue

@@ -1,0 +1,95 @@
+/// Jobs over many things of a page: a whole list read in one go, however long it is and however little of it a page keeps, and a
+/// routine that is done again for each of them. Claude thinks once, and the browser does the walking.
+namespace tiny
+
+const LIST_ALL: str = "const G=globalThis.__many??={},wait=ms=>new Promise(r=>setTimeout(r,ms)),seen=e=>{const r=e.getBoundingClientRect();if(r.width<2||r.height<2)return false;const s=getComputedStyle(e);return s.visibility!=='hidden'&&s.display!=='none'&&+s.opacity>.05},norm=s=>String(s||'').trim().replace(/\\s+/g,' ').toLowerCase(),name=e=>(e.getAttribute('aria-label')||[...(e.labels||[])].map(l=>l.innerText).join(' ')||e.innerText||e.placeholder||e.title||e.value||'').trim().replace(/\\s+/g,' '),sig=e=>[e.tagName,e.getAttribute('role')||'',e.dataset.testid||''].join('|'),words=e=>(e.innerText||'').trim().replace(/\\s+/g,' '),key=e=>{const l=[...e.querySelectorAll('a[href]')],a=(e.matches('a[href]')?e:null)||l.find(a=>a.querySelector('time'))||l.find(a=>/\\/[^/]+\\/.*\\d{3}/.test(a.pathname));return a?a.pathname+a.search:'t:'+words(e).slice(0,140)},view=()=>G.box&&G.box.isConnected?G.box:document.scrollingElement,tall=()=>view()===document.scrollingElement?innerHeight:view().clientHeight,top0=()=>view()===document.scrollingElement?0:view().getBoundingClientRect().top,live=()=>[...document.querySelectorAll(G.tag)].filter(e=>sig(e)===G.sig&&!e.closest('[role=dialog],[role=menu]'));if(!G.going){Object.assign(G,{going:true,items:[],keys:{},quiet:0,box:null,from:undefined});const by=new Map;for(const e of document.querySelectorAll('article,[role=article],[role=listitem],[role=row],[role=option],li,tr,[data-testid],[data-id],main div[class],#content div[class]')){if(e.closest('nav,header,footer,aside,[role=dialog],[role=menu],[role=navigation],[role=banner],[role=complementary]'))continue;const r=e.getBoundingClientRect();if(r.height<22||r.width<120||r.height>innerHeight*3||!seen(e))continue;const t=words(e);if(t.length<8)continue;const k=sig(e)+(e.dataset.testid||e.getAttribute('role')||/ARTICLE|LI|TR/.test(e.tagName)?'':'|'+e.className),g=by.get(k)||{n:0,area:0,e,cls:k!==sig(e)?e.className:''};if(g.last?.contains(e))continue;g.last=e;g.n++;g.area+=r.width*r.height;by.set(k,g)}let best=null,most=0;for(const g of by.values()){if(g.n<2)continue;const s=g.area*(/ARTICLE/.test(g.e.tagName)||g.e.getAttribute('role')==='article'?1.6:1)*(g.cls?.6:1);if(s>most){most=s;best=g}}if(!best){G.going=false;return JSON.stringify({done:true,items:[],none:true})}G.sig=sig(best.e);G.tag=best.cls?best.e.tagName+'.'+best.cls.trim().split(/\\s+/).map(c=>CSS.escape(c)).join('.'):best.e.tagName;for(let p=best.e.parentElement;p&&p!==document.body&&p!==document.documentElement;p=p.parentElement)if(/auto|scroll/.test(getComputedStyle(p).overflowY)&&p.scrollHeight>p.clientHeight+40){G.box=p;break}view().scrollTop=0;await wait(300);view().scrollTop=60;await wait(250);view().scrollTop=0;await wait(350)}\nconst end=Date.now()+4500;let done=false;while(Date.now()<end){let fresh=0,known=0;const here=live();for(const e of here)if(G.keys[key(e)])known++;if(G.from!==undefined&&!known&&here.length&&view().scrollTop-G.from>90){view().scrollTop=G.from+(view().scrollTop-G.from)/2;await wait(200);continue}for(const e of here){const t=words(e);if(!t)continue;const k=key(e);if(G.keys[k])continue;G.keys[k]=1;fresh++;G.items.push({k,t:t.slice(0,420),y:view().scrollTop+e.getBoundingClientRect().top-top0()})}const v=view(),was=v.scrollTop,low=v.scrollHeight-tall()-was<4;if(low){G.quiet=fresh?0:G.quiet+1;if(G.quiet>7){done=true;break}await wait(320);continue}G.from=was;v.scrollTop=was+tall()*.8;v.dispatchEvent(new Event('scroll'));G.quiet=0;await wait(180);if(G.items.length>=1500){done=true;break}}\nif(done)G.going=false;return JSON.stringify({done,n:G.items.length,items:done?G.items.map(i=>i.t):[]})"
+const DO_FOR: str = "const G=globalThis.__many??={},wait=ms=>new Promise(r=>setTimeout(r,ms)),seen=e=>{const r=e.getBoundingClientRect();if(r.width<2||r.height<2)return false;const s=getComputedStyle(e);return s.visibility!=='hidden'&&s.display!=='none'&&+s.opacity>.05},norm=s=>String(s||'').trim().replace(/\\s+/g,' ').toLowerCase(),name=e=>(e.getAttribute('aria-label')||[...(e.labels||[])].map(l=>l.innerText).join(' ')||e.innerText||e.placeholder||e.title||e.value||'').trim().replace(/\\s+/g,' '),sig=e=>[e.tagName,e.getAttribute('role')||'',e.dataset.testid||''].join('|'),words=e=>(e.innerText||'').trim().replace(/\\s+/g,' '),key=e=>{const l=[...e.querySelectorAll('a[href]')],a=(e.matches('a[href]')?e:null)||l.find(a=>a.querySelector('time'))||l.find(a=>/\\/[^/]+\\/.*\\d{3}/.test(a.pathname));return a?a.pathname+a.search:'t:'+words(e).slice(0,140)},view=()=>G.box&&G.box.isConnected?G.box:document.scrollingElement,tall=()=>view()===document.scrollingElement?innerHeight:view().clientHeight,top0=()=>view()===document.scrollingElement?0:view().getBoundingClientRect().top,live=()=>[...document.querySelectorAll(G.tag)].filter(e=>sig(e)===G.sig&&!e.closest('[role=dialog],[role=menu]'));const job=JOB,vars=job.at,fill=s=>String(s??'').replace(/\\{(\\w+)\\}/g,(m,k)=>vars[k]??m);let item=null;if(vars.n){const rec=G.items?.[vars.n-1];if(!rec)return 'there is no number '+vars.n+' in the list';const find=()=>live().find(e=>key(e)===rec.k);document.querySelector('[role=menu],[role=dialog]')&&await wait(200);for(let t=0;t<26&&!(item=find());t++){const far=t?(t%2?1:-1)*Math.ceil(t/2)*tall()*.8:0;view().scrollTop=Math.max(0,rec.y-tall()*.3+far);await wait(t<3?420:260)}if(!item)return 'it is not in the list any more';item.scrollIntoView({block:'center',behavior:'instant'});await wait(260);item=find()??item}\nconst layers=()=>[...document.querySelectorAll('[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[aria-modal=true],dialog[open],.menu,.dropdown-menu,.popover')].filter(seen),USE='a[href],button,summary,label,[role=button],[role=link],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=option],[role=checkbox],[role=radio],[role=tab],input[type=button],input[type=submit],input[type=checkbox],input[type=radio],[tabindex]',FIELD='input:not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea,[contenteditable=true]',pick=(root,want,q)=>{const all=[...root.querySelectorAll(q)].filter(e=>!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&seen(e)),w=norm(want);if(!w)return all.slice(0,1);for(const f of [n=>n===w,n=>n.startsWith(w),n=>n.includes(w)]){const h=all.filter(e=>f(norm(name(e))));if(h.length)return h.filter(e=>!h.some(o=>o!==e&&e.contains(o)))}return q===FIELD&&root!==document&&all.length===1?all:[]};\nfor(const [at,raw] of job.steps.entries()){const s=typeof raw==='string'?{press:raw}:raw,want=fill(s.press??s.into),q=s.press!==undefined?USE:FIELD,mine=item&&(s.in==='item'||s.in===undefined&&at===0);let e=null;for(const end=Date.now()+4500;Date.now()<end;){let hit=[];if(mine){item=item.isConnected?item:live().find(x=>key(x)===G.items[vars.n-1].k)??item;hit=pick(item,want,q)}else{for(const l of layers().reverse()){hit=pick(l,want,q);if(hit.length)break}if(!hit.length)hit=pick(document,want,q)}if(hit.length>1&&!mine&&!layers().length)return 'step '+(at+1)+': there is more than one “'+want+'”';if(hit.length){e=hit[0];break}await wait(120)}if(!e)return 'step '+(at+1)+': there is no “'+want+'”';if(e.type==='password'||/cc-|one-time-code|password/.test(e.autocomplete||''))return 'that is a secret field';const r=e.getBoundingClientRect(),o={bubbles:true,cancelable:true,composed:true,view:window,clientX:r.x+r.width/2,clientY:r.y+r.height/2,button:0},fire=(t,C=MouseEvent)=>e.dispatchEvent(new C(t,o));fire('pointerdown',PointerEvent);fire('mousedown');e.focus?.();fire('pointerup',PointerEvent);fire('mouseup');if(s.press!==undefined)e.click();else{const v=fill(s.type);if(e.isContentEditable){getSelection().selectAllChildren(e);document.execCommand('insertText',false,v)}else{Object.getOwnPropertyDescriptor(e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new InputEvent('input',{bubbles:true,data:v,inputType:'insertText'}));e.dispatchEvent(new Event('change',{bubbles:true}))}}await wait(380)}return 'ok'"
+
+/// Reads on, some seconds at a time, so that the window hears how far it is and Stop works.
+fn Tiny.list_on(mut b: Tiny, id: u32) needs { Web, std.sys.Clock } {
+    let i = b.job_at(id) ?? return
+    b.jobs[i].stage = .Judging
+    b.jobs[i].due = std.sys.Clock.now() + 25_000_000_000
+    say("{\"do\":\"js\",\"id\":${b.jobs[i].view},\"tag\":\"listed:$id\",\"v\":${quoted(LIST_ALL)}}")
+}
+fn Tiny.listed(mut b: Tiny, id: u32, what: str) needs { Web, std.sys.Clock } {
+    let i = b.job_at(id) ?? return
+    if b.jobs[i].kind != Kind.Drive || b.jobs[i].stage != Stage.Judging { return }
+    let v = std.json.Value.parse(what) ?? { return b.look_again(id, "The list couldn't be read that way. Scroll instead.\n", 100) }
+    let n = whole(v, "n")
+    if n > 0 { b.edit(id, "Read $n so far") }
+    b.jobs[i].rounds += 1
+    if !is_on(v, "done") && b.jobs[i].rounds < 60 { return b.list_on(id) }
+    b.jobs[i].rounds = 0
+    let items = list_in(inner(v, "items"))
+    if items.is_empty() { return b.look_again(id, "There is no list here that can be read as one. Scroll instead.\n", 100) }
+    // All of them, shorter when there are many.
+    let room = std.num.max(70, std.num.min(400, 110_000 / items.len()))
+    let out: Vec<str> = []
+    for k in 0..items.len() { let t = items[k].as_str() ?? ""; out.push("${k + 1}. ${t[0..t.floor_char_boundary(std.num.min(t.len(), room))]}") }
+    b.jobs[i].brought = "The whole list, ${items.len()} things:\n${std.text.join(out, "\n")}\n"
+    b.look_again(id, "", 100)
+}
+
+/// What can't be taken back, or concerns others or money. It is asked about each time, whatever plan there was.
+fn grave(name: str) -> bool {
+    let words = std.text.lower(name)
+    for w in ["buy", "pay", "order", "purchase", "checkout", "check out", "book now", "reserve", "donate", "send", "publish", "submit", "reply", "delete", "remove", "erase", "trash", "transfer", "withdraw", "subscribe", "sign up", "sign out", "log out", "cancel", "confirm", "accept", "agree", "allow", "authori", "install", "report", "block", "unfollow", "follow"] {
+        let at = 0u64
+        while true { let i = words.find_from(w, at) ?? break; if i == 0 || !in_word(words.byte(i - 1)) { return true }; at = i + 1 }
+    }
+    words == "post" || words.starts_with("post ") || words.contains("repost")
+}
+/// Whether a routine presses anything of that kind, with what is filled in.
+fn grave_routine(s: std.json.Value) -> bool {
+    for x in list_in(inner(s, "steps")) { if grave(if x.as_str() is .Some(t) { t.clone() } else { text_of(x, "press") }) { return true } }
+    list_in(inner(s, "for")).any({ x => grave(text_of(x, "to")) && list_in(inner(s, "steps")).any({ y => "${y.encode()}".contains("\"{to}\"") || "${y.encode()}".contains("press\":\"{") }) })
+}
+
+/// What the person is asked before a routine runs: what is pressed, for how many, and how they are shared out.
+fn about_each(s: std.json.Value) -> (str, str) {
+    let all = list_in(inner(s, "for"))
+    let steps = [("“${if x.as_str() is .Some(t) { t.clone() } else if text_of(x, "press") != "" { text_of(x, "press") } else { "type ${text_of(x, "type")}" }}”") for x in list_in(inner(s, "steps"))]
+    let groups: Map<str, u64> = Map.new()
+    let order: Vec<str> = []
+    for x in all { let t = text_of(x, "to"); if t == "" { continue }; if !groups.contains(t) { order.push(t.clone()) }; groups.insert(t.clone(), (groups.get_cloned(t) ?? 0) + 1) }
+    let parts = [("$g: ${groups.get_cloned(g) ?? 0}") for g in order]
+    let text = "For each of them it presses ${std.text.join(steps, ", then ")}.${if parts.is_empty() { "" } else { "\n\n${std.text.join(parts, "\n")}" }}"
+    ("Let Claude do this ${all.len()} ${if all.len() == 1 { "time" } else { "times" }}?", if text.len() > 700 { "${text[0..text.floor_char_boundary(690)]}…" } else { text })
+}
+fn Tiny.each_on(mut b: Tiny, id: u32) needs { Web, std.sys.Clock } {
+    let i = b.job_at(id) ?? return
+    let s = std.json.Value.parse(b.jobs[i].step) ?? return
+    let all = list_in(inner(s, "for"))
+    let k = b.jobs[i].rounds.to_u64()
+    if k >= all.len() || b.jobs[i].in_a_row >= 3 {
+        let bad = std.mem.take(mut b.jobs[i].missed)
+        let well = k - std.num.min(k, bad.len())
+        b.jobs[i].rounds = 0
+        b.jobs[i].in_a_row = 0
+        return b.look_again(id, "The routine went well for $well of ${all.len()}.${if k < all.len() { " It stopped after three failures in a row, before number ${k + 1} of your list." } else { "" }}${if bad.is_empty() { "" } else { " Not done: ${std.text.join(bad, "; ")}." }}\n", 500)
+    }
+    b.edit(id, "${if text_of(s, "say") == "" { "Working through them" } else { text_of(s, "say") }} (${k + 1} of ${all.len()})")
+    b.jobs[i].stage = .Judging
+    b.jobs[i].due = std.sys.Clock.now() + 45_000_000_000
+    let job = "{\"at\":${all[k].encode()},\"steps\":${inner(s, "steps").encode()}}"
+    say("{\"do\":\"js\",\"id\":${b.jobs[i].view},\"tag\":\"done1:$id\",\"v\":${quoted(DO_FOR.replace("JOB,vars", "$job,vars"))}}")
+}
+fn Tiny.done_one(mut b: Tiny, id: u32, how: str) needs { Web, std.sys.Clock } {
+    let i = b.job_at(id) ?? return
+    if b.jobs[i].kind != Kind.Drive || b.jobs[i].stage != Stage.Judging { return }
+    let s = std.json.Value.parse(b.jobs[i].step) ?? return
+    let all = list_in(inner(s, "for"))
+    let k = b.jobs[i].rounds.to_u64()
+    if how == "ok" { b.jobs[i].in_a_row = 0 } else { b.jobs[i].in_a_row += 1; if k < all.len() { b.jobs[i].missed.push("${if whole(all[k], "n") > 0 { "number ${whole(all[k], "n")}" } else { text_of(all[k], "to") }} (${how[0..how.floor_char_boundary(std.num.min(how.len(), 120))]})") } }
+    b.jobs[i].rounds += 1
+    b.each_on(id)
+}
+
+test "what can't be taken back is known" {
+    assert grave("Delete") && grave("Send reply") && grave("Post") && grave("Unfollow @a") && !grave("Create") && !grave("Add to Folder") && !grave("Books") && !grave("Share post") && !grave("Postcards")
+}
+test "a routine is told in full before it runs" {
+    let (title, text) = about_each(std.json.Value.parse("{\"steps\":[\"Share\",{\"press\":\"{to}\"}],\"for\":[{\"n\":1,\"to\":\"Books\"},{\"n\":2,\"to\":\"Tools\"},{\"n\":3,\"to\":\"Books\"}]}") ?? std.json.Value.Null)
+    assert title == "Let Claude do this 3 times?" && text == "For each of them it presses “Share”, then “{to}”.\n\nBooks: 2\nTools: 1"
+}

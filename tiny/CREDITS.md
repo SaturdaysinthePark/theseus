@@ -23,3 +23,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Block lists
+
+Theseus fetches EasyList and EasyPrivacy (https://easylist.to) and the EasyList Cookie List (https://secure.fanboy.co.nz) while it runs. They are the work of the EasyList authors, under the Creative Commons Attribution-ShareAlike 3.0 and Attribution 3.0 licences, and aren't part of this program.

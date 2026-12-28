@@ -3,7 +3,7 @@
 namespace tiny
 
 const WITHOUT_TOOLS: str = "\n\nYou have no file tools here. Give each file whole in your answer, between two lines of its own, like this:\n<<<file change.json\n...\n>>>file\nAfter the files, write the one or two sentences to the person."
-const MAY_WRITE: [str; 10] = ["change.json", "page.js", "page.css", "face.js", "face.css", "test.js", "page-test.js", "check.js", "page-check.js", "cannot.txt"]
+const MAY_WRITE: [str; 12] = ["change.json", "page.js", "page.css", "face.js", "face.css", "test.js", "page-test.js", "check.js", "page-check.js", "applet.html", "applet-check.js", "cannot.txt"]
 
 /// The files in an answer, and what is left of it without them.
 fn files_in(answer: str) -> (Vec<(str, str)>, str) {
@@ -20,8 +20,20 @@ fn files_in(answer: str) -> (Vec<(str, str)>, str) {
     (move files, rest.trim().clone())
 }
 
+/// The same for a ChatGPT plan. It has no tools, and OpenAI keeps nothing of it for later.
+fn plan_body(model: str, system: str, talk: Vec<(str, str)>, pics: Vec<str>) -> str {
+    let rows: Vec<str> = []
+    for i in 0..talk.len() {
+        let content = quoted(talk[i].1)
+        if i == 0 && !pics.is_empty() { let shown = ["{\"type\":\"input_image\",\"image_url\":\"data:image/jpeg;base64,$p\"}" for p in pics]; content = "[${std.text.join(shown, ",")},{\"type\":\"input_text\",\"text\":$content}]" }
+        rows.push("{\"role\":\"${talk[i].0}\",\"content\":$content}")
+    }
+    "{\"model\":${quoted(model)},\"instructions\":${quoted(system)},\"input\":[${std.text.join(rows, ",")}],\"reasoning\":{\"effort\":\"low\"},\"store\":false,\"stream\":true}"
+}
+
 /// What a service gets: who it is, the talk so far, and pictures with the first message.
 fn model_body(way: str, model: str, system: str, talk: Vec<(str, str)>, pics: Vec<str>, room: u32) -> str {
+    if way == "plan" { return plan_body(model, system, talk, pics) }
     let rows: Vec<str> = []
     if way != "claude" { rows.push("{\"role\":\"system\",\"content\":${quoted(system)}}") }
     for i in 0..talk.len() {
@@ -46,6 +58,11 @@ fn Pick.claude(p: Pick, tries: u32) -> str { if p.model == "" || p.model == "hai
 fn Pick.told(p: Pick) -> str { "{\"base\":${quoted(p.base)},\"way\":${quoted(p.way)},\"name\":${quoted(p.name)},\"model\":${quoted(p.model)}}" }
 fn read_pick(v: std.json.Value) -> Pick { Pick { base: text_of(v, "base"), way: text_of(v, "way"), name: text_of(v, "name"), model: text_of(v, "model") } }
 /// Keeps the service in use among the known ones, with the model last used there.
+/// Whether what the person asks and reads has to stay on this Mac. Then only a model that runs here is ever asked.
+fn Settings.stays(s: Settings) -> bool { (s.more.get_cloned("local") ?? "") == "on" }
+fn Pick.here(p: Pick) -> bool { ["http://localhost:", "http://localhost/", "http://127.0.0.1:", "http://127.0.0.1/"].any({ h => p.base.starts_with(h) }) }
+fn Settings.shut(s: Settings, kind: Kind) -> bool { s.stays() && !s.pick(kind).here() }
+const ONLY_HERE: str = "“Keep it on this Mac” is on, so I may only use a model that runs here, such as Ollama or LM Studio. Choose one in Settings, under Models, or switch that off under Privacy."
 fn Settings.remember(mut s: Settings) {
     if s.base == "" { return }
     let p = Pick { base: s.base.clone(), way: s.way.clone(), name: s.service.clone(), model: s.model.clone() }
@@ -102,6 +119,8 @@ test "only the files of a feature are taken from an answer" {
 test "each kind of service gets its own form" {
     let talk: Vec<(str, str)> = [("user", "hi"), ("assistant", "yo")]
     let a = std.json.Value.parse(model_body("claude", "m", "sys", talk, [], 10)) ?? std.json.Value.Null
+    let p = std.json.Value.parse(model_body("plan", "m", "sys", talk, ["AAA"], 10)) ?? std.json.Value.Null
+    assert text_of(p, "instructions") == "sys" && is_on(p, "stream") && !is_on(p, "store") && !p.get_view("max_tokens").is_some()
     let o = std.json.Value.parse(model_body("open", "m", "sys", talk, ["AAA"], 10)) ?? std.json.Value.Null
     assert text_of(a, "system") == "sys" && (a.get("messages") ?? std.json.Value.Null).len() == 2 && (o.get("messages") ?? std.json.Value.Null).len() == 3
 }

@@ -1,0 +1,1 @@
+#list .acts{display:flex;gap:8px;border:0;padding:0 0 12px}#list .fav{width:18px;height:18px;flex:none;border-radius:4px;background:var(--line) center/cover;display:grid;place-items:center;font:600 10px/1 system-ui;font-style:normal}#list .cost{display:block;min-width:92px;text-align:right;font-variant-numeric:tabular-nums}#list .cost b{color:#c93a31;font-weight:600}
