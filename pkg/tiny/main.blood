@@ -39,7 +39,9 @@ fn place_for(typed: str, search: str = "duckduckgo") -> str {
 }
 
 struct Tab { id: u32, key: str = "", asleep: bool = false, private: bool = false, icon: str = "", icon_of: str = "", noted: str = "", url: str = "", title: str = "", loading: bool = true, back: bool = false, forward: bool = false, failed: str = "", secure: bool = false, muted: bool = false, sound: bool = false, named: str = "", floats: bool = false, from: u32 = 0 }
-struct Settings { model: str = "", effort: str = "", search: str = "duckduckgo", look: str = "", side: str = "", bar: str = "", noads: Vec<str> = [], base: str = "", way: str = "", service: str = "", more: Map<str, str> = Map.new() }
+struct Settings { model: str = "", effort: str = "", search: str = "duckduckgo", look: str = "", side: str = "", bar: str = "", noads: Vec<str> = [], base: str = "", way: str = "", service: str = "", more: Map<str, str> = Map.new(), known: Vec<Pick> = [], build: Pick = Pick {}, split: bool = false }
+/// A model of one service. No address means Claude Code. Only services that the person allowed in the window's own sheet are known.
+struct Pick { base: str = "", way: str = "", name: str = "", model: str = "" }
 /// Settings that need nothing but their value.
 const MORE: [str; 9] = ["start", "sleep", "float", "accent", "glass", "icon", "savepw", "keys", "never"]
 /// A file on its way to Downloads.
@@ -241,7 +243,7 @@ fn Tiny.asked(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Process, std.
         "inspect" => say("{\"do\":\"inspect\",\"id\":${b.active},\"v\":${quoted(v)}}")
         "draft" => { let d = (q.get("v") ?? std.json.Value.Null).encode(); if d.len() < 200_000 { if d != b.draft && b.draft != "" { b.wake_claude() }; b.draft = d } }
         "draftpics" => b.draft_pics = (q.get("v") ?? std.json.Value.Null).encode()
-        "set" => { match text_of(q, "k") { "model" => { b.settings.model = v }, "effort" => { b.settings.effort = v }, "search" => { b.settings.search = v }, "look" => { say("{\"do\":\"look\",\"v\":${quoted(v)}}"); b.settings.look = v }, "side" => { b.settings.side = v }, "bar" => { b.settings.bar = v }, _ => { let k = text_of(q, "k"); if MORE.any({ m => m == k }) && v.len() < 20_000 { b.settings.more.insert(k.clone(), v.clone()); b.apply_more(k) } } }; b.keep_settings() }
+        "set" => { match text_of(q, "k") { "model" => { b.settings.model = v; b.settings.remember() }, "effort" => { b.settings.effort = v }, "search" => { b.settings.search = v }, "look" => { say("{\"do\":\"look\",\"v\":${quoted(v)}}"); b.settings.look = v }, "side" => { b.settings.side = v }, "bar" => { b.settings.bar = v }, _ => { let k = text_of(q, "k"); if MORE.any({ m => m == k }) && v.len() < 20_000 { b.settings.more.insert(k.clone(), v.clone()); b.apply_more(k) } } }; b.keep_settings() }
         // Ads on one site: allowed there, or blocked again.
         "adsite" => { if is_host(v) { if b.settings.noads.contains(v) { b.settings.noads.retain({ h => h != v }) } else { b.settings.noads.push(v) }; b.keep_settings(); b.block_ads(); say("{\"do\":\"reload\",\"id\":${b.active}}") } }
         "mute" => if b.at(id) is .Some(i) { b.tabs[i].muted = is_on(q, "on"); say("{\"do\":\"mute\",\"id\":$id,\"on\":${b.tabs[i].muted}}") }
@@ -249,9 +251,12 @@ fn Tiny.asked(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Process, std.
         "copytab" => if b.at(id) is .Some(i) { let u = b.tabs[i].url.clone(); say("{\"do\":\"copy\",\"v\":${quoted(u)}}") }
         "sleep" => if b.at(id) is .Some(i) && !b.tabs[i].asleep && !b.tabs[i].private && id != b.active && !b.tabs.any({ t => t.from == id }) { say("{\"do\":\"sleep\",\"id\":$id}") }
         "noservice" => { b.settings.base = ""; b.settings.way = ""; b.settings.service = ""; b.settings.model = ""; b.keep_settings() }
+        // Another model for everything, or only for building. Never a service that isn't known.
+        "pick" => { if b.settings.choose(text_of(q, "for"), text_of(q, "base"), text_of(q, "model")) { b.keep_settings() } }
+        "forgetservice" => { b.settings.forget(text_of(q, "base")); b.keep_settings(); say("{\"do\":\"dropkey\",\"base\":${quoted(text_of(q, "base"))}}") }
         // Pictures of sites, for the address box.
         "siteicons" => { let rows: Vec<str> = []; for x in list_in(q.get("v") ?? std.json.Value.Null) { let h = x.as_str() ?? ""; let i = b.icons.get_cloned(h) ?? ""; if i != "" && rows.len() < 40 { rows.push("${quoted(h)}:${quoted(i)}") } }; face_js("__siteIcons({${std.text.join(rows, ",")}})") }
-        "models" => if b.settings.base != "" { say("{\"do\":\"models\",\"way\":${quoted(b.settings.way)},\"base\":${quoted(b.settings.base)}}") }
+        "models" => for s in b.settings.known { say("{\"do\":\"models\",\"way\":${quoted(s.way)},\"base\":${quoted(s.base)}}") }
         "autofloat" | "float" | "passwords" | "csv" | "browsers" | "import" | "forget" | "askkey" | "grab" | "icons" | "popup" | "note" | "consent" | "share" | "copylink" => say(q.encode())
         "cleardownloads" => b.loads.retain({ d => !d.done && !d.failed })
         "clearhistory" => { let _ = try std.sys.write_text("${b.data}/icons.json", "{}"); let _ = try std.sys.write_text("${b.data}/history.jsonl", "") }
@@ -369,7 +374,7 @@ fn Tiny.hear(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Process, std.s
         "slept" => if b.at(id) is .Some(i) { b.tabs[i].asleep = true; b.tabs[i].loading = false; b.tabs[i].sound = false }
         "floats" => for i in 0..b.tabs.len() { b.tabs[i].floats = b.tabs[i].id == id }
         "wanted" => if b.at(id).is_some() { b.show_tab(id) }
-        "service" => if text_of(e, "v") != "" { b.settings.base = text_of(e, "v"); b.settings.way = text_of(e, "way"); b.settings.service = text_of(e, "name"); b.settings.model = text_of(e, "model"); b.keep_settings(); say("{\"do\":\"models\",\"way\":${quoted(b.settings.way)},\"base\":${quoted(b.settings.base)}}") }
+        "service" => if text_of(e, "v") != "" { b.settings.base = text_of(e, "v"); b.settings.way = text_of(e, "way"); b.settings.service = text_of(e, "name"); b.settings.model = text_of(e, "model"); b.settings.remember(); b.keep_settings(); say("{\"do\":\"models\",\"way\":${quoted(b.settings.way)},\"base\":${quoted(b.settings.base)}}") }
         "never" => { let all = std.json.Value.parse(b.settings.more.get_cloned("never") ?? "[]") ?? std.json.Value.Null; let list = [quoted(x.as_str() ?? "") for x in list_in(all)]; list.push(quoted(text_of(e, "v"))); b.settings.more.insert("never", "[${std.text.join(list, ",")}]"); b.keep_settings(); b.apply_more("never") }
         "imported" => {
             let past = list_in(e.get("past") ?? std.json.Value.Null)
@@ -487,8 +492,13 @@ fn read_settings(data: str) -> Settings needs { std.sys.Fs } {
     let v = std.json.Value.parse(std.sys.Fs.read_text("$data/settings.json") ?? "{}") ?? std.json.Value.Null
     let more: Map<str, str> = Map.new()
     for k in MORE { if text_of(v, k) != "" { more.insert(k.clone(), text_of(v, k)) } }
-    Settings { more, base: text_of(v, "base"), way: text_of(v, "way"), service: text_of(v, "service"), model: text_of(v, "model"), effort: text_of(v, "effort"), search: if text_of(v, "search") == "" { "duckduckgo" } else { text_of(v, "search") }, look: text_of(v, "look"), side: text_of(v, "side"), bar: text_of(v, "bar"), noads: [h.clone() for h in strings_of(v, "noads") if is_host(h)] }
+    let known = [p.clone() for p in [read_pick(x) for x in list_in(v.get("known") ?? std.json.Value.Null)] if p.base != ""]
+    let build = read_pick(v.get("build") ?? std.json.Value.Null)
+    let split = v.get_view("build").is_some() && (build.base == "" || known.any({ p => p.base == build.base }))
+    let s = Settings { known, build, split, more, base: text_of(v, "base"), way: text_of(v, "way"), service: text_of(v, "service"), model: text_of(v, "model"), effort: text_of(v, "effort"), search: if text_of(v, "search") == "" { "duckduckgo" } else { text_of(v, "search") }, look: text_of(v, "look"), side: text_of(v, "side"), bar: text_of(v, "bar"), noads: [h.clone() for h in strings_of(v, "noads") if is_host(h)] }
+    s.remember()
+    s
 }
 fn Tiny.keep_settings(b: Tiny) needs { std.sys.Fs } { let s: view Settings = b.settings; let _ = try std.sys.write_text("${b.data}/settings.json", "{\"model\":${quoted(s.model)},\"effort\":${quoted(s.effort)},\"search\":${quoted(s.search)},\"look\":${quoted(s.look)},\"side\":${quoted(s.side)},\"bar\":${quoted(s.bar)},\"noads\":[${std.text.join([quoted(h) for h in s.noads], ",")}]${s.rest()}}") }
 /// The further settings, as they follow the others.
-fn Settings.rest(s: Settings) -> str { let all = ",\"base\":${quoted(s.base)},\"way\":${quoted(s.way)},\"service\":${quoted(s.service)}"; for k in MORE { all.push(",\"$k\":${quoted(s.more.get_cloned(k) ?? "")}") }; all }
+fn Settings.rest(s: Settings) -> str { let all = ",\"base\":${quoted(s.base)},\"way\":${quoted(s.way)},\"service\":${quoted(s.service)}"; for k in MORE { all.push(",\"$k\":${quoted(s.more.get_cloned(k) ?? "")}") }; all.push(",\"known\":[${std.text.join([p.told() for p in s.known], ",")}]"); if s.split { all.push(",\"build\":${s.build.told()}") }; all }

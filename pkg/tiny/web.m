@@ -71,7 +71,10 @@ static NSString *words(id v) { return [v isKindOfClass:NSString.class] ? v : @""
 - (void)barPressed:(NSStatusBarButton *)s { NSString *key = s.identifier; NSPopover *p = pops[key]; if (p) { if (p.shown) [p close]; else { [p showRelativeToRect:s.bounds ofView:s preferredEdge:NSRectEdgeMinY]; [p.contentViewController.view.window makeKeyWindow]; } } else tell(@{ @"k": @"bar", @"key": key, @"n": @0 }); }
 - (void)barChosen:(NSMenuItem *)i { tell(@{ @"k": @"bar", @"key": i.representedObject, @"n": @(i.tag) }); }
 - (void)windowWillClose:(NSNotification *)n { for (NSString *k in panels.allKeys) if (panels[k] == n.object) { [panels[k].contentView.subviews.firstObject removeFromSuperview]; [panels removeObjectForKey:k]; tell(@{ @"k": @"bar", @"key": k, @"n": @-1 }); } }
-- (void)webView:(WKWebView *)w decidePolicyForNavigationResponse:(WKNavigationResponse *)r decisionHandler:(void (^)(WKNavigationResponsePolicy))ok { if (r.forMainFrame) hasCome(number(w)); ok(r.canShowMIMEType ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyDownload); }
+- (void)webView:(WKWebView *)w decidePolicyForNavigationResponse:(WKNavigationResponse *)r decisionHandler:(void (^)(WKNavigationResponsePolicy))ok { if (r.forMainFrame) hasCome(number(w));
+    // A site can say that something is a file to keep, even if it could be shown.
+    NSString *how = [r.response isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse *)r.response valueForHTTPHeaderField:@"Content-Disposition"] : nil; BOOL keep = [[how.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] hasPrefix:@"attachment"];
+    ok(r.canShowMIMEType && !keep ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyDownload); }
 - (void)webView:(WKWebView *)w navigationAction:(WKNavigationAction *)a didBecomeDownload:(WKDownload *)d { d.delegate = self; }
 - (void)webView:(WKWebView *)w navigationResponse:(WKNavigationResponse *)r didBecomeDownload:(WKDownload *)d { d.delegate = self; if (r.forMainFrame && !w.backForwardList.currentItem) tell(@{ @"k": @"onlyfile", @"id": number(w) }); }
 - (void)download:(WKDownload *)d decideDestinationUsingResponse:(NSURLResponse *)r suggestedFilename:(NSString *)n completionHandler:(void (^)(NSURL *))ok {

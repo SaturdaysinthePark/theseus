@@ -3,7 +3,7 @@
 namespace tiny
 
 const WITHOUT_TOOLS: str = "\n\nYou have no file tools here. Give each file whole in your answer, between two lines of its own, like this:\n<<<file change.json\n...\n>>>file\nAfter the files, write the one or two sentences to the person."
-const MAY_WRITE: [str; 9] = ["change.json", "page.js", "page.css", "face.js", "face.css", "test.js", "page-test.js", "check.js", "cannot.txt"]
+const MAY_WRITE: [str; 10] = ["change.json", "page.js", "page.css", "face.js", "face.css", "test.js", "page-test.js", "check.js", "page-check.js", "cannot.txt"]
 
 /// The files in an answer, and what is left of it without them.
 fn files_in(answer: str) -> (Vec<(str, str)>, str) {
@@ -38,21 +38,52 @@ fn model_body(way: str, model: str, system: str, talk: Vec<(str, str)>, pics: Ve
 
 /// Whether the person chose another service, and what the model there is called.
 fn Settings.elsewhere(s: Settings) -> bool { s.base != "" }
-fn Settings.model_there(s: Settings) -> str { if s.model != "" && !(s.model is "opus" | "haiku" | "sonnet") { s.model.clone() } else if s.way == "claude" { "claude-sonnet-5-6" } else { "" } }
+/// The model for a kind of work: building can have one of its own.
+fn Settings.pick(s: Settings, kind: Kind) -> Pick { if kind == Kind.Build && s.split { s.build.clone() } else { Pick { base: s.base.clone(), way: s.way.clone(), name: s.service.clone(), model: s.model.clone() } } }
+fn Pick.there(p: Pick) -> str { if p.model != "" && !(p.model is "opus" | "haiku" | "sonnet") { p.model.clone() } else if p.way == "claude" { "claude-sonnet-5-6" } else { "" } }
+/// What Claude Code calls the model. When a small one failed twice at building, the next one up takes over.
+fn Pick.claude(p: Pick, tries: u32) -> str { if p.model == "" || p.model == "haiku" && tries > 2 { "sonnet" } else { p.model.clone() } }
+fn Pick.told(p: Pick) -> str { "{\"base\":${quoted(p.base)},\"way\":${quoted(p.way)},\"name\":${quoted(p.name)},\"model\":${quoted(p.model)}}" }
+fn read_pick(v: std.json.Value) -> Pick { Pick { base: text_of(v, "base"), way: text_of(v, "way"), name: text_of(v, "name"), model: text_of(v, "model") } }
+/// Keeps the service in use among the known ones, with the model last used there.
+fn Settings.remember(mut s: Settings) {
+    if s.base == "" { return }
+    let p = Pick { base: s.base.clone(), way: s.way.clone(), name: s.service.clone(), model: s.model.clone() }
+    if s.known.find_index({ x => x.base == p.base }) is .Some(i) { s.known[i] = p } else { s.known.push(p) }
+}
+/// Another model for all, or for building alone. False when the service isn't known.
+fn Settings.choose(mut s: Settings, what: str, base: str, model: str) -> bool {
+    if what == "same" { s.split = false; return true }
+    let p = if base == "" { Pick {} } else { let i = s.known.find_index({ x => x.base == base }) ?? return false; s.known[i].clone() }
+    if model != "" || base == "" { p.model = model.clone() }
+    if what == "build" { s.split = true; s.build = p; return true }
+    s.base = p.base.clone()
+    s.way = p.way.clone()
+    s.service = p.name.clone()
+    s.model = p.model.clone()
+    s.remember()
+    true
+}
+fn Settings.forget(mut s: Settings, base: str) {
+    s.known.retain({ x => x.base != base })
+    if s.base == base { s.base = ""; s.way = ""; s.service = ""; s.model = "" }
+    if s.split && s.build.base == base { s.split = false }
+}
 
 fn Tiny.start_model(mut b: Tiny, id: u32, words: str) needs { Web, std.sys.Process, std.sys.Clock, std.sys.Fs } {
     let i = b.job_at(id) ?? return
-    let model = b.settings.model_there()
-    if model == "" { return b.fail(id, "Choose a model first: Settings, Models.") }
     let kind = b.jobs[i].kind
+    let pick = b.settings.pick(kind)
+    let model = pick.there()
+    if model == "" { return b.fail(id, "Choose a model first: Settings, Models.") }
     let system = match kind { .Build => "$ABOUT_CHANGES${b.html}$WITHOUT_TOOLS", .Think => ABOUT_THINKING.clone(), .Read => ABOUT_QUESTIONS.clone(), .Drive => ABOUT_ACTING.clone() }
     // Deciding and reading stand alone. Building and using a page go on from what was said before.
     if kind == Kind.Think || kind == Kind.Read || b.jobs[i].talked_as != kind { b.jobs[i].talk = [] }
     b.jobs[i].talked_as = kind
     b.jobs[i].talk.push(("user", words.clone()))
     b.jobs[i].online = true
-    let body = model_body(b.settings.way, model, system, b.jobs[i].talk, b.jobs[i].pics, if kind == Kind.Build { 32000 } else { 8000 })
-    say("{\"do\":\"model\",\"tag\":\"job:$id\",\"way\":${quoted(b.settings.way)},\"base\":${quoted(b.settings.base)},\"out\":${quoted(b.jobs[i].out)},\"body\":$body}")
+    let body = model_body(pick.way, model, system, b.jobs[i].talk, b.jobs[i].pics, if kind == Kind.Build { 32000 } else { 8000 })
+    say("{\"do\":\"model\",\"tag\":\"job:$id\",\"way\":${quoted(pick.way)},\"base\":${quoted(pick.base)},\"out\":${quoted(b.jobs[i].out)},\"body\":$body}")
 }
 /// What such a model answered: files go where they belong, and the words are the answer.
 fn Tiny.model_said(mut b: Tiny, i: u64, result: str) -> str needs { std.sys.Fs } {
@@ -73,4 +104,14 @@ test "each kind of service gets its own form" {
     let a = std.json.Value.parse(model_body("claude", "m", "sys", talk, [], 10)) ?? std.json.Value.Null
     let o = std.json.Value.parse(model_body("open", "m", "sys", talk, ["AAA"], 10)) ?? std.json.Value.Null
     assert text_of(a, "system") == "sys" && (a.get("messages") ?? std.json.Value.Null).len() == 2 && (o.get("messages") ?? std.json.Value.Null).len() == 3
+}
+test "building can have a model of its own, and only of a known service" {
+    let s = Settings {}
+    assert !s.choose("all", "https://evil.example", "m") && s.base == ""
+    s.known.push(Pick { base: "http://localhost:1/v1", way: "open", name: "Local", model: "small" })
+    assert s.choose("all", "http://localhost:1/v1", "") && s.pick(.Think).model == "small" && s.pick(.Build).model == "small"
+    assert s.choose("build", "", "opus") && s.pick(.Build).base == "" && s.pick(.Build).model == "opus" && s.pick(.Read).model == "small"
+    s.forget("http://localhost:1/v1")
+    assert s.base == "" && s.split && s.choose("same", "", "") && !s.split
+    assert (Pick { model: "haiku" }).claude(1) == "haiku" && (Pick { model: "haiku" }).claude(3) == "sonnet" && (Pick {}).claude(1) == "sonnet"
 }

@@ -33,11 +33,13 @@ Choose one in **Settings → Models**:
 - an API key for Claude, OpenAI, Gemini or OpenRouter
 - a model on your own Mac, through Ollama or LM Studio
 
+You can use one model for chatting and another for building.
+
 Without one, Theseus still works as a normal browser. What you ask, and the page it's about if needed, goes to the model you chose.
 
 ## Please know
 
-This is an early version (0.1), and nobody outside the project has reviewed its security. **Don't use it for banking or other sensitive accounts yet.** Only add features that you asked for yourself. It has no automatic updates, Chrome extensions or passkeys.
+This is an early version (0.1.1), and nobody outside the project has reviewed its security. **Don't use it for banking or other sensitive accounts yet.** Only add features that you asked for yourself. It has no automatic updates, Chrome extensions or passkeys.
 
 ## Building it yourself
 
