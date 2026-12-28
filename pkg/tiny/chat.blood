@@ -177,7 +177,7 @@ fn Tiny.take_step(mut b: Tiny, s: std.json.Value) -> str needs { Web, std.sys.Fs
         "features" => face_js("openChanges()")
         "switch" => { let i = b.changes.find_index({ c => c.id == f }) ?? return "There is no such feature."; if b.changes[i].off == is_on(s, "on") { b.switch(f) } }
         "remove" => { if !b.changes.any({ c => c.id == f }) { return "There is no such feature." }; b.undo(f) }
-        "command" => { if !b.commands.any({ c => c.feature == f && c.name == v }) { return "That feature has no command “$v”." }; face_js("__heard('command',${quoted("$f:$v")})") }
+        "command" => { if !b.commands.any({ c => c.feature == f && c.name == v }) { return "That feature has no command “$v”." }; b.call_back("command", f, v, "null") }
         "press" => face_js("pressButton(${quoted(v)})")
         "set" => { let k = text_of(s, "k"); if !good_setting(k, v) { return "I can’t set that. You find all settings with ⌘,." }; face_js("tell({do:'set',k:${quoted(k)},v:${quoted(v)}})") }
         "newtalk" | "droptalk" | "sumtalk" => {}

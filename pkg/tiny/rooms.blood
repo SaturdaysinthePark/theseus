@@ -1,0 +1,83 @@
+/// Rooms: small apps that are alone in a page of their own. They ask the browser itself, which knows them by their view, and get only
+/// what their own change.json names. Neither the interface nor another feature is ever between them.
+namespace tiny
+
+const ROOMS: [str; 7] = ["sidebar", "beside", "home", "window", "corner", "desktop", "menubar"]
+/// What rooms ask for is counted from here, so that an answer finds its way back to the right one.
+const ROOM_CALLS: u32 = 2_000_000
+struct RoomCall { n: u32, key: str, own: u32 }
+struct RoomTime { feature: u32, key: str, minutes: u64, next: u64 }
+
+fn feature_and(key: str) -> (u32, str) { let at = key.find(":") ?? return (0, ""); ((std.num.parse_u64(key[0..at]) ?? 0).to_u32(), key[at + 1..key.len()].clone()) }
+fn Tiny.room_at(b: Tiny, id: u32) -> Option<u64> { b.changes.find_index({ c => c.id == id && !c.off && c.room != "" }) }
+/// Tells a feature of what it waits for, wherever it lives.
+fn Tiny.call_back(b: Tiny, kind: str, feature: u32, key: str, v: str) needs { Web } {
+    if b.room_at(feature).is_some() { say("{\"do\":\"roomheard\",\"id\":$feature,\"kind\":\"$kind\",\"key\":${quoted(key)},\"v\":$v}") } else { face_js("__heard('$kind',${quoted("$feature:$key")}${if v == "null" { "" } else { ",$v" }})") }
+}
+/// What the interface needs to keep a place for each: its name and how large it is. Nothing of what is in it.
+fn Tiny.rooms_told(b: Tiny) -> str { std.text.join([("{\"id\":${c.id},\"name\":${quoted(c.name)},\"place\":\"${c.room}\",\"w\":${c.room_w},\"h\":${c.room_h},\"sign\":${quoted(c.sign)}}") for c in b.changes if !c.off && c.room != ""], ",") }
+/// Rooms outside the window, and those that have to go on out of sight, are made at once. The others when their place is seen.
+fn Tiny.rooms_up(mut b: Tiny) needs { Web } {
+    // One that is gone, or switched off, stops at once, with all it had outside the window.
+    let now = [c.id for c in b.changes if !c.off && c.room != ""]
+    let gone = [r for r in b.rooms_had if !now.any({ x => x == r })]
+    for g in gone { say("{\"do\":\"roomgone\",\"id\":$g}") }
+    b.keys.retain({ k => !gone.any({ g => g == k.feature }) })
+    b.commands.retain({ k => !gone.any({ g => g == k.feature }) })
+    if !gone.is_empty() { say("{\"do\":\"keys\",\"v\":[${std.text.join([quoted(k.combo) for k in b.keys], ",")}]}") }
+    b.rooms_had = now
+    b.room_times.retain({ t => b.changes.any({ c => c.id == t.feature && !c.off }) })
+    for c in b.changes { if !c.off && c.room != "" { if c.room is "window" | "corner" | "desktop" | "menubar" { b.show_room(c.id, false) } else if c.awake { say("{\"do\":\"roomup\",\"key\":\"${c.id}:pane\",${c.reach(b.data)},\"d\":{}}") } } }
+}
+fn Tiny.show_room(b: Tiny, id: u32, fresh: bool) needs { Web } {
+    let i = b.room_at(id) ?? return
+    let c = b.changes[i].clone()
+    let (w, h) = (if c.room_w == 0 { 340 } else { std.num.min(c.room_w, 1400) }, if c.room_h == 0 { 380 } else { std.num.min(c.room_h, 1000) })
+    match c.room {
+        "menubar" => say("{\"do\":\"menubar\",\"key\":\"$id:main\",\"name\":${quoted(c.name)},${c.reach(b.data)},\"d\":{\"applet\":true,\"symbol\":${quoted(if c.sign == "" { "square.grid.2x2" } else { c.sign })},\"title\":\"\",\"width\":$w,\"height\":$h}}")
+        "window" | "corner" | "desktop" => if fresh || c.room != "window" { say("{\"do\":\"popout\",\"key\":\"$id:window\",\"name\":${quoted(c.name)},${c.reach(b.data)},\"d\":{\"applet\":true,\"title\":${quoted(c.name)},\"width\":$w,\"height\":$h${if c.room == "corner" { ",\"bare\":true,\"corner\":\"top right\"" } else if c.room == "desktop" { ",\"bare\":true,\"desktop\":true,\"spaces\":true" } else { "" }}}}") }
+        _ => { say("{\"do\":\"roomup\",\"key\":\"$id:pane\",${c.reach(b.data)},\"d\":{}}"); if fresh { face_js("__showRoom($id,true)") } }
+    }
+}
+/// What each may ask for. With live programs it is less: what comes in from outside must never be able to type into them.
+const ROOM_MAY: [str; 29] = ["memory", "command", "keys", "hotkey", "show", "hide", "size", "front", "every", "page", "pagetext", "history", "fetch", "read", "open", "claude", "run", "save", "reveal", "notify", "copy", "busy", "apps", "openapp", "folder", "menubar", "popout", "capture", "appicon"]
+const LIVE_MAY: [str; 9] = ["memory", "command", "keys", "hotkey", "show", "hide", "size", "front", "every"]
+fn Tiny.from_room(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } {
+    let key = text_of(e, "key")
+    let (id, _) = feature_and(key)
+    let i = b.room_at(id) ?? return
+    let v = std.json.Value.parse(text_of(e, "v")) ?? return
+    b.room_nr += 1
+    let n = b.room_nr
+    if b.room_calls.len() > 400 { let _ = try b.room_calls.remove(0) }
+    b.room_calls.push(RoomCall { n, key, own: number_of(e, "n") })
+    let what = text_of(v, "what")
+    let live = !b.changes[i].live.is_empty()
+    if !(if live { LIVE_MAY.any({ m => m == what }) } else { ROOM_MAY.any({ m => m == what }) }) { return b.reply(n, false, quoted(if live { "A room with live programs can’t do that." } else { "There is no such thing in a room." })) }
+    // Who it is, is not for it to say.
+    for k in ["f", "t", "n"] { if v.get_view(k).is_some() { return b.reply(n, false, quoted("That can’t be asked.")) } }
+    match what {
+        "show" | "hide" => { if what == "show" { b.show_room(id, true) } else if b.changes[i].room is "window" | "corner" | "desktop" { say("{\"do\":\"popout\",\"key\":\"$id:window\",\"name\":\"\",${b.changes[i].reach(b.data)},\"d\":{\"close\":true}}") } else { face_js("__showRoom($id,false)") }; b.reply(n, true, "true") }
+        "size" => { b.changes[i].room_h = std.num.max(40, std.num.min(number_of(v, "height"), 700)); b.reply(n, true, "true") }
+        "every" => { let minutes = std.num.max(1, number_of(v, "minutes")).to_u64(); b.room_times.push(RoomTime { feature: id, key: text_of(v, "v"), minutes, next: std.sys.Clock.now() + minutes * 60_000_000_000 }); b.reply(n, true, "true") }
+        "page" => if b.changes[i].can.contains("page") { b.reply(n, true, b.page_told()) } else { b.reply(n, false, quoted("\"page\" isn’t in \"can\" of change.json.")) }
+        "pagetext" => {
+            if !b.changes[i].can.contains("pagetext") { return b.reply(n, false, quoted("\"pagetext\" isn’t in \"can\" of change.json.")) }
+            let t = b.at(b.active) ?? { return b.reply(n, false, quoted("There is no page in front.")) }
+            if b.tabs[t].private || too_private(b.tabs[t].url) && !host_of(b.tabs[t].url).starts_with("127.") { return b.reply(n, false, quoted("This page is private.")) }
+            say("{\"do\":\"js\",\"id\":${b.active},\"tag\":\"roomtext:$n\",\"v\":${quoted(b.gather)}}")
+        }
+        // After a click in the room itself it may open a page as anything else may.
+        "open" if is_on(e, "hand") && !b.changes[i].can.contains("open") => { let u = place_for(text_of(v, "v"), b.settings.search); if u.starts_with("http") { b.open(u, !is_on(v, "behind")); b.reply(n, true, "true") } else { b.reply(n, false, quoted("That is no address.")) } }
+        _ => { let all = v.encode(); let q = std.json.Value.parse("{\"f\":$id,\"t\":${quoted(b.changes[i].token)},\"n\":$n,${all[1..all.len()]}") ?? return; b.api(q) }
+    }
+}
+fn Tiny.page_told(b: Tiny) -> str { let t = b.at(b.active) ?? return "null"; if b.tabs[t].private || !b.tabs[t].url.starts_with("http") { "null" } else { "{\"title\":${quoted(b.tabs[t].title)},\"url\":${quoted(b.tabs[t].url)},\"host\":${quoted(host_of(b.tabs[t].url))}}" } }
+/// Now and then: times that have come, and another page in front, for the rooms that asked for that.
+fn Tiny.rooms_on(mut b: Tiny) needs { Web, std.sys.Clock } {
+    if !b.changes.any({ c => c.room != "" && !c.off }) { return }
+    let now = std.sys.Clock.now()
+    for i in 0..b.room_times.len() { if now >= b.room_times[i].next { b.room_times[i].next = now + b.room_times[i].minutes * 60_000_000_000; let (f, k) = (b.room_times[i].feature, b.room_times[i].key.clone()); b.call_back("every", f, k, "null") } }
+    let page = b.page_told()
+    if page != b.room_page { b.room_page = page.clone(); for c in b.changes { if c.room != "" && !c.off && c.can.contains("page") { b.call_back("page", c.id, "", page) } } }
+}

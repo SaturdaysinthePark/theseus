@@ -64,6 +64,12 @@ struct Tiny {
     search: Option<Recall> = .None
     /// Until when what the interface asks for counts as asked by the person, and what waits for their yes.
     hand_till: u64 = 0
+    /// What rooms have asked for and not got yet, and what they want to be reminded of.
+    room_calls: Vec<RoomCall> = []
+    room_nr: u32 = ROOM_CALLS
+    room_times: Vec<RoomTime> = []
+    room_page: str = ""
+    rooms_had: Vec<u32> = []
     held: Option<std.json.Value> = .None
     home: str = ""
     html: str
@@ -162,7 +168,7 @@ fn Tiny.tell_face(mut b: Tiny) needs { Web } {
     let changes = [("{\"id\":${c.id},\"name\":${quoted(c.name)},\"note\":${quoted(if c.site == "" { c.note.clone() } else { "${c.note} (on ${c.site})" })},\"may\":${quoted(c.may())},\"off\":${c.off},\"builtin\":${c.builtin}}") for c in b.changes]
     let loads = [("{\"id\":${d.id},\"name\":${quoted(d.name)},\"got\":${d.got},\"all\":${d.all},\"done\":${d.done},\"failed\":${d.failed}}") for d in b.loads]
     let s: view Settings = b.settings
-    let now = "{\"active\":${b.active},\"panel\":${b.panel},${b.talk_state()},\"tabs\":[${std.text.join(tabs, ",")}],\"changes\":[${std.text.join(changes, ",")}],\"downloads\":[${std.text.join(loads, ",")}],\"settings\":{\"model\":${quoted(s.model)},\"effort\":${quoted(s.effort)},\"search\":${quoted(s.search)},\"look\":${quoted(s.look)},\"side\":${quoted(s.side)},\"bar\":${quoted(s.bar)},\"noads\":[${std.text.join([quoted(h) for h in s.noads], ",")}]${s.rest()}}}"
+    let now = "{\"active\":${b.active},\"panel\":${b.panel},${b.talk_state()},\"tabs\":[${std.text.join(tabs, ",")}],\"changes\":[${std.text.join(changes, ",")}],\"downloads\":[${std.text.join(loads, ",")}],\"rooms\":[${b.rooms_told()}],\"settings\":{\"model\":${quoted(s.model)},\"effort\":${quoted(s.effort)},\"search\":${quoted(s.search)},\"look\":${quoted(s.look)},\"side\":${quoted(s.side)},\"bar\":${quoted(s.bar)},\"noads\":[${std.text.join([quoted(h) for h in s.noads], ",")}]${s.rest()}}}"
     if now == b.told { return }
     b.told = now.clone()
     face_js("show($now)")
@@ -236,6 +242,7 @@ fn face_js(script: str) needs { Web } { say("{\"do\":\"js\",\"id\":1,\"v\":${quo
 /// Puts all features on. Pages get their scripts, those that load from now on. The interface starts anew only when a script of it
 /// differs: when only looks do, they are exchanged as it goes on.
 fn Tiny.dress(mut b: Tiny) needs { Web } {
+    b.rooms_up()
     let scripts = [("{\"w\":\"f${c.id}\",\"s\":${quoted(page_script(c))}}") for c in b.changes if !c.off && c.on_pages()]
     say("{\"do\":\"scripts\",\"styles\":${quoted(b.look_script(""))},\"v\":[${std.text.join(scripts, ",")}]}")
     b.block_ads()
@@ -246,12 +253,15 @@ fn Tiny.dress(mut b: Tiny) needs { Web } {
     }
     b.scripted = now
     // Features ask for their keys, lines and commands anew.
-    b.keys = []
+    // Those in rooms go on, and don't ask again.
+    let rooms = [c.id for c in b.changes if !c.off && c.room != ""]
+    b.keys.retain({ k => rooms.any({ r => r == k.feature }) })
+    b.commands.retain({ k => rooms.any({ r => r == k.feature }) })
     b.lines = []
-    b.commands = []
-    say("{\"do\":\"nobars\"}")
+    say("{\"do\":\"nobars\",\"but\":[${std.text.join([("$r") for r in rooms], ",")}]}")
     say("{\"do\":\"leave\",\"stay\":[${std.text.join([("${c.id}") for c in b.changes if !c.off], ",")}]}")
-    for what in ["keys", "menus", "beside"] { say("{\"do\":\"$what\",\"v\":[]}") }
+    for what in ["menus", "beside"] { say("{\"do\":\"$what\",\"v\":[]}") }
+    say("{\"do\":\"keys\",\"v\":[${std.text.join([quoted(k.combo) for k in b.keys], ",")}]}")
     b.ready = false
     b.told = ""
     say("{\"do\":\"html\",\"id\":1,\"v\":${quoted(face_with(b.html, b.changes))}}")
@@ -306,6 +316,8 @@ fn Tiny.asked(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Process, std.
         "siteicons" => { let rows: Vec<str> = []; for x in list_in(q.get("v") ?? std.json.Value.Null) { let h = x.as_str() ?? ""; let i = b.icons.get_cloned(h) ?? ""; if i != "" && rows.len() < 40 && b.may_know(h) { rows.push("${quoted(h)}:${quoted(i)}") } }; face_js("__siteIcons({${std.text.join(rows, ",")}})") }
         "models" => for s in b.settings.known { say("{\"do\":\"models\",\"way\":${quoted(s.way)},\"base\":${quoted(s.base)}}") }
         "setup" | "autofloat" | "float" | "passwords" | "csv" | "browsers" | "import" | "forget" | "askkey" | "planstop" | "local" | "costs" | "traces" | "clearsite" | "grab" | "icons" | "popup" | "note" | "consent" | "share" | "copylink" => say(q.encode())
+        // Where the interface has kept a place for a room. It is told nothing else of it.
+        "roompane" => if b.room_at(id) is .Some(k) { say("{\"do\":\"pane\",\"key\":\"$id:pane\",${b.changes[k].reach(b.data)},\"d\":${(q.get("d") ?? std.json.Value.Null).encode()}}") }
         "forgetsite" => if v == "all.pages" { b.forget_read("") } else if is_host(v) { b.forget_read(v) }
         "cleardownloads" => b.loads.retain({ d => !d.done && !d.failed })
         "clearhistory" => { b.icons = Map.new(); b.keep_icons(); b.past = []; b.past_new = true; b.past_at = 0; b.forget_read("") }
@@ -400,6 +412,7 @@ fn Tiny.hear(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Process, std.s
             let n = if tag.len() > 1 { (std.num.parse_u64(tag[1]) ?? 0).to_u32() } else { 0 }
             match tag[0] {
                 "ahead" => if !is_on(e, "bad") { b.begin_ahead(n, text_of(e, "v")) }
+                "roomtext" => b.reply(n, !is_on(e, "bad"), quoted(if is_on(e, "bad") { "The page can’t be read." } else { text_of(e, "v") }))
                 "text" => b.has_read(n, if is_on(e, "bad") { "" } else { text_of(e, "v") })
                 "tabs" => b.tab_read(n, if tag.len() > 2 { (std.num.parse_u64(tag[2]) ?? 0).to_u32() } else { 0 }, if is_on(e, "bad") { "" } else { text_of(e, "v") })
                 "controls" => b.think_with(n, if is_on(e, "bad") { "" } else { text_of(e, "v") })
@@ -415,17 +428,18 @@ fn Tiny.hear(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Process, std.s
             }
         }
         "feature" => { let w = text_of(e, "w"); let f = if w.len() > 1 { (std.num.parse_u64(w[1..w.len()]) ?? 0).to_u32() } else { 0 }; if b.changes.any({ c => c.id == f && !c.off }) && b.at(id).is_some() { if (try std.json.Value.parse(text_of(e, "v"))) is .Ok(got) { let d = quoted(got.encode()); let js = "__heard('page',$f,JSON.parse($d),$id,${quoted(text_of(e, "url"))})"; if b.ready { face_js(js) } else if b.later.len() < 500 { b.later.push(js) } } } }
-        "shortcut" => for k in b.keys { if k.combo == text_of(e, "v") { face_js("__heard('key',${quoted("${k.feature}:${k.combo}")})") } }
+        "shortcut" => for k in b.keys { if k.combo == text_of(e, "v") { b.call_back("key", k.feature, k.combo, "null") } }
         "menu" => { if (try std.json.Value.parse(text_of(e, "v"))) is .Ok(got) { let d = quoted(got.encode()); face_js("__heard('menu',${number_of(e, "line")},JSON.parse($d))") } }
         "out" => b.wrote(text_of(e, "tag"), text_of(e, "v"))
         "ran" => b.ran(text_of(e, "tag"), if e.get_view("code") is .Some(x) { (x.as_f64() ?? -1.0).to_i32() } else { -1 })
         "reached" => b.reply((std.num.parse_u64(text_of(e, "tag")) ?? 0).to_u32(), is_on(e, "ok"), (e.get("v") ?? std.json.Value.Null).encode())
-        "hot" => face_js("__heard('hot',${quoted(text_of(e, "key"))})")
+        "hot" => { let (f, key) = feature_and(text_of(e, "key")); b.call_back("hot", f, key, "null") }
+        "room" => b.from_room(e)
         "applet" => if (try std.json.Value.parse(text_of(e, "v"))) is .Ok(v) { face_js("__heard('applet',${quoted(text_of(e, "key"))},${v.encode()})") }
         "lacks" => { let f = (std.num.parse_u64(text_of(e, "f")) ?? 0).to_u32(); if !b.jobs.any({ j => j.draft.id == f }) && b.changes.find_index({ c => c.id == f }) is .Some(k) { b.tell_in(b.thread, "“${b.changes[k].name}” needs a library that can’t be fetched now. It tries again the next time you open it.") } }
         "fetched" => b.reply((std.num.parse_u64(text_of(e, "tag")) ?? 0).to_u32(), true, "{\"status\":${number_of(e, "status")},\"text\":${quoted(text_of(e, "v"))}}")
         "saved" => { let ok = text_of(e, "v") != ""; b.reply((std.num.parse_u64(text_of(e, "tag")) ?? 0).to_u32(), ok, quoted(if ok { text_of(e, "v") } else { "It couldn’t be saved." })) }
-        "bar" => { let key = text_of(e, "key").split(":"); if key.len() > 1 { face_js("__heard('bar',${quoted(text_of(e, "key"))},${number_of(e, "n")})") } }
+        "bar" => { let key = text_of(e, "key").split(":"); if key.len() > 1 { let (f, k) = feature_and(text_of(e, "key")); b.call_back("bar", f, k, "${number_of(e, "n")}") } }
         // Somebody pressed Show on the note about a question that waits in a conversation.
         "showask" => { if b.thread_at(id).is_some() { b.thread = id }; if !b.panel { b.toggle_panel() } else { b.tell_face() } }
         "sound" => if b.at(id) is .Some(i) { b.tabs[i].sound = is_on(e, "on") }

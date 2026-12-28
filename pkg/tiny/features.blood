@@ -27,6 +27,8 @@ fn Change.may(c: Change) -> str {
     if c.on_pages() { all.push("see and change ${if c.site == "" { "every page you open" } else { "pages of ${c.site}" }}, and what you type there") }
     if c.face_js != "" { all.push("work the browser itself: see your tabs, press its buttons and use your other features") }
     if c.history { all.push("see your history") }
+    if c.can.contains("page") { all.push("see the name and address of the page in front") }
+    if c.can.contains("pagetext") { all.push("read the page in front") }
     if !c.programs.is_empty() { all.push("run ${std.text.join(c.programs, ", ")} on your Mac, which can go online and save to Downloads") }
     if !c.live.is_empty() { all.push("RUN ${std.text.join(c.live, ", ")} ON YOUR MAC, with all that you can do there yourself: read, change and delete your files, and go online. Only what is typed into its own page gets there") }
     if !c.packages.is_empty() { all.push("use code by others, from npm: ${std.text.join(c.packages, ", ")}") }
@@ -52,9 +54,13 @@ fn Change.may(c: Change) -> str {
 }
 
 /// What the window needs to know for a page of a feature's own: where it lies, and what it may do.
-fn Change.reach(c: Change, data: str) -> str { "\"dir\":${quoted("$data/changes/${c.id}")},\"may\":[${std.text.join([quoted(x) for x in c.can], ",")}],\"live\":[${std.text.join([quoted(x) for x in c.live], ",")}],\"packages\":[${std.text.join([quoted(x) for x in c.packages], ",")}]" }
+fn Change.reach(c: Change, data: str) -> str { "${if c.room == "" { "" } else { "\"room\":{\"place\":${quoted(c.room)},\"kept\":${if (try std.json.Value.parse(c.kept)).is_ok() { c.kept.clone() } else { "{}" }}}," }}\"dir\":${quoted("$data/changes/${c.id}")},\"may\":[${std.text.join([quoted(x) for x in c.can], ",")}],\"live\":[${std.text.join([quoted(x) for x in c.live], ",")}],\"packages\":[${std.text.join([quoted(x) for x in c.packages], ",")}]" }
 
-fn Tiny.reply(b: Tiny, n: u32, ok: bool, v: str) needs { Web } { let _ = b; face_js("__reply($n,$ok,$v)") }
+fn Tiny.reply(b: Tiny, n: u32, ok: bool, v: str) needs { Web } {
+    if n < ROOM_CALLS { return face_js("__reply($n,$ok,$v)") }
+    let c = b.room_calls.find_index({ c => c.n == n }) ?? return
+    say("{\"do\":\"roomsay\",\"key\":${quoted(b.room_calls[c].key)},\"n\":${b.room_calls[c].own},\"ok\":$ok,\"v\":${quoted(v)}}")
+}
 
 /// A feature asks for something. It must be the one it says it is, and may only have what it was allowed.
 fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env, std.sys.Random } {
@@ -208,7 +214,7 @@ fn Tiny.wrote(mut b: Tiny, tag: str, text: str) needs { Web } {
     let n = (std.num.parse_u64(tag) ?? 0).to_u32()
     let k = b.outputs.find_index({ o => o.0 == n }) ?? return
     if b.outputs[k].1.len() < 1_000_000 { b.outputs[k].1.push(text) }
-    if n != 0 { face_js("__line($n,${quoted(text)})") }
+    if n >= ROOM_CALLS { if b.room_calls.find_index({ c => c.n == n }) is .Some(c) { say("{\"do\":\"roomline\",\"key\":${quoted(b.room_calls[c].key)},\"n\":${b.room_calls[c].own},\"v\":${quoted(text)}}") } } else if n != 0 { face_js("__line($n,${quoted(text)})") }
 }
 fn Tiny.ran(mut b: Tiny, tag: str, code: i32) needs { Web, std.sys.Fs, std.sys.Env } {
     let n = (std.num.parse_u64(tag) ?? 0).to_u32()
