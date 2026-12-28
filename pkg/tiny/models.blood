@@ -1,0 +1,76 @@
+/// Models other than Claude Code: the Claude API, OpenAI and all that speak its way, and models on this Mac. The window talks to
+/// them and keeps the keys. What they say is written in the lines of Claude Code, so nothing else needs to know.
+namespace tiny
+
+const WITHOUT_TOOLS: str = "\n\nYou have no file tools here. Give each file whole in your answer, between two lines of its own, like this:\n<<<file change.json\n...\n>>>file\nAfter the files, write the one or two sentences to the person."
+const MAY_WRITE: [str; 9] = ["change.json", "page.js", "page.css", "face.js", "face.css", "test.js", "page-test.js", "check.js", "cannot.txt"]
+
+/// The files in an answer, and what is left of it without them.
+fn files_in(answer: str) -> (Vec<(str, str)>, str) {
+    let files: Vec<(str, str)> = []
+    let rest = ""
+    let name = ""
+    let body = ""
+    for line in answer.lines() {
+        if name == "" && line.starts_with("<<<file ") { name = line[8..line.len()].trim().clone(); body = "" }
+        else if name != "" && line.trim() == ">>>file" { if MAY_WRITE.any({ m => m == name }) { files.push((name.clone(), body.clone())) }; name = "" }
+        else if name != "" { body.push(line); body.push("\n") }
+        else { rest.push(line); rest.push("\n") }
+    }
+    (move files, rest.trim().clone())
+}
+
+/// What a service gets: who it is, the talk so far, and pictures with the first message.
+fn model_body(way: str, model: str, system: str, talk: Vec<(str, str)>, pics: Vec<str>, room: u32) -> str {
+    let rows: Vec<str> = []
+    if way != "claude" { rows.push("{\"role\":\"system\",\"content\":${quoted(system)}}") }
+    for i in 0..talk.len() {
+        let content = quoted(talk[i].1)
+        if i == 0 && !pics.is_empty() {
+            let shown = [if way == "claude" { "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/jpeg\",\"data\":${quoted(p)}}}" } else { "{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64,$p\"}}" } for p in pics]
+            content = "[${std.text.join(shown, ",")},{\"type\":\"text\",\"text\":$content}]"
+        }
+        rows.push("{\"role\":\"${talk[i].0}\",\"content\":$content}")
+    }
+    let messages = std.text.join(rows, ",")
+    if way == "claude" { "{\"model\":${quoted(model)},\"max_tokens\":$room,\"stream\":true,\"system\":${quoted(system)},\"messages\":[$messages]}" } else { "{\"model\":${quoted(model)},\"stream\":true,\"messages\":[$messages]}" }
+}
+
+/// Whether the person chose another service, and what the model there is called.
+fn Settings.elsewhere(s: Settings) -> bool { s.base != "" }
+fn Settings.model_there(s: Settings) -> str { if s.model != "" && !(s.model is "opus" | "haiku" | "sonnet") { s.model.clone() } else if s.way == "claude" { "claude-sonnet-5-6" } else { "" } }
+
+fn Tiny.start_model(mut b: Tiny, id: u32, words: str) needs { Web, std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let i = b.job_at(id) ?? return
+    let model = b.settings.model_there()
+    if model == "" { return b.fail(id, "Choose a model first: Settings, Models.") }
+    let kind = b.jobs[i].kind
+    let system = match kind { .Build => "$ABOUT_CHANGES${b.html}$WITHOUT_TOOLS", .Think => ABOUT_THINKING.clone(), .Read => ABOUT_QUESTIONS.clone(), .Drive => ABOUT_ACTING.clone() }
+    // Deciding and reading stand alone. Building and using a page go on from what was said before.
+    if kind == Kind.Think || kind == Kind.Read || b.jobs[i].talked_as != kind { b.jobs[i].talk = [] }
+    b.jobs[i].talked_as = kind
+    b.jobs[i].talk.push(("user", words.clone()))
+    b.jobs[i].online = true
+    let body = model_body(b.settings.way, model, system, b.jobs[i].talk, b.jobs[i].pics, if kind == Kind.Build { 32000 } else { 8000 })
+    say("{\"do\":\"model\",\"tag\":\"job:$id\",\"way\":${quoted(b.settings.way)},\"base\":${quoted(b.settings.base)},\"out\":${quoted(b.jobs[i].out)},\"body\":$body}")
+}
+/// What such a model answered: files go where they belong, and the words are the answer.
+fn Tiny.model_said(mut b: Tiny, i: u64, result: str) -> str needs { std.sys.Fs } {
+    if !b.jobs[i].online { return result.clone() }
+    b.jobs[i].talk.push(("assistant", result.clone()))
+    if b.jobs[i].kind != Kind.Build { return result.clone() }
+    let (files, rest) = files_in(result)
+    for (name, body) in files { let _ = try std.sys.write_text("${b.jobs[i].folder}/$name", body) }
+    rest
+}
+
+test "only the files of a feature are taken from an answer" {
+    let (files, rest) = files_in("Here:\n<<<file change.json\n{\"a\":1}\n>>>file\n<<<file ../../evil.sh\nrm\n>>>file\nDone.")
+    assert files.len() == 1 && files[0].0 == "change.json" && files[0].1 == "{\"a\":1}\n" && rest == "Here:\nDone."
+}
+test "each kind of service gets its own form" {
+    let talk: Vec<(str, str)> = [("user", "hi"), ("assistant", "yo")]
+    let a = std.json.Value.parse(model_body("claude", "m", "sys", talk, [], 10)) ?? std.json.Value.Null
+    let o = std.json.Value.parse(model_body("open", "m", "sys", talk, ["AAA"], 10)) ?? std.json.Value.Null
+    assert text_of(a, "system") == "sys" && (a.get("messages") ?? std.json.Value.Null).len() == 2 && (o.get("messages") ?? std.json.Value.Null).len() == 3
+}

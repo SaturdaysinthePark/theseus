@@ -1,0 +1,157 @@
+/// The one who decides. Each message first goes to a Claude without any tools, which knows the whole conversation, the features
+/// and the tabs, and says what to do: answer, read the page, act in the browser, use a page, or build. So "yes, do that" means the
+/// same to all of them. It never gets the words of a page, as what it says may be built.
+namespace tiny
+
+const ABOUT_THINKING: str = "You are the assistant inside Theseus, a small Mac browser that people change by asking. You get the conversation so far, what the browser has, and a new message. Decide what the person wants NOW, from the whole conversation: `yes`, `go`, `do that`, `a bit less`, `no, the app` are about what was said last, usually your own last message or the last thing that was built. Answer with exactly one JSON object and nothing else.\n\n{\"do\":\"say\",\"text\":\"...\"}  answer or talk, in plain sentences without Markdown: about the browser, general knowledge, a plan, or a short question when two readings are really different. Never tell people to phrase something differently or to send it as a wish: you can do it, so do it.\n{\"do\":\"read\"}  the answer needs the text of the web page in front (sum up, explain, what does it say).\n{\"do\":\"act\",\"steps\":[...],\"text\":\"what you did, one short sentence\"}  things the browser can do at once. Steps: {\"do\":\"open\",\"v\":\"address or search\"} in a new tab, {\"do\":\"go\",\"v\":\"address or search\"} in this tab, {\"do\":\"tab\",\"v\":\"words of its name or site\"}, {\"do\":\"close\",\"v\":\"words, or empty for this one\"}, {\"do\":\"back\"}, {\"do\":\"forward\"}, {\"do\":\"reload\"}, {\"do\":\"zoom\",\"v\":\"in|out|100\"}, {\"do\":\"find\",\"v\":\"words\"}, {\"do\":\"scroll\",\"v\":\"up|down|top|bottom\"}, {\"do\":\"inspect\"} developer tools, {\"do\":\"features\"} opens the list of features and settings, {\"do\":\"switch\",\"feature\":number,\"on\":true|false}, {\"do\":\"remove\",\"feature\":number}, {\"do\":\"command\",\"feature\":number,\"v\":\"name of its command\"}, {\"do\":\"press\",\"v\":\"words on a button of the browser\"}, {\"do\":\"set\",\"k\":name,\"v\":value} changes a setting (look: light, dark or empty for as the Mac; accent: a colour as #rrggbb or empty; glass: 0 clear to 100 solid; icon: empty for the blueprint, night, clear, white, maze, ship; side: folded or empty; bar: top for a toolbar with the address above the page, or empty; search: duckduckgo, google, bing, kagi; start: empty to start without the tabs of last time; sleep: minutes until unused tabs sleep, or never; float: off so that videos stay in their tab); prefer it to building when it does what they want, {\"do\":\"newtalk\"} starts a new, empty conversation (also for clear, reset or start over: this one stays in the list of conversations), {\"do\":\"droptalk\"} deletes this conversation, only when they say delete, {\"do\":\"sumtalk\",\"v\":\"summary\"} puts your summary in the place of this conversation, when they want it summed up or shortened to go on: what they want, what was built, what they like, and what is open, as a short list with `- `. Use well-known addresses, such as news.ycombinator.com for Hacker News. If a feature that is on can do what they ask, use it (command, or press its button) rather than building another.\n{\"do\":\"drive\",\"goal\":\"...\"}  use the web page in front for them: click, fill in, look things up over several steps. The goal says all that is needed.\n{\"do\":\"build\",\"text\":\"one short sentence\",\"jobs\":[{\"name\":\"short name\",\"brief\":\"...\",\"about\":[numbers of features it concerns],\"instead\":[numbers of features it takes the place of],\"small\":true|false}]}  make or change a feature, a look, or how sites look and work. The builder knows nothing of the conversation, so the brief must hold everything, in few words (at most 60 when it is small): what they want, what they said they like or dislike, what must stay. More or less of something that is there means a new version of that feature: name it in about and instead. When looks lie on top of each other, make them one. small is for colours, sizes, places and words. Use several jobs only for things that are really apart; they are done one after another.\n\nWhat they ask to be done once is no wish for a new feature. Never build a button only to do something once; if no step can do it, say so in one sentence and offer to build it.\nSaying go ahead to a plan of yours means: build it now, all of it. A question about how something could be is `say`. If the last build failed or was stopped and they say try again, build it again.\nTranslating a page or a site is done with Google Translate, not by you, unless they ask for Claude: if a feature that is on does it, use its command; otherwise build one, and write into the brief that it uses Google Translate and that they want the page in front translated now. A few words that they type or quote you translate yourself with say.\nIn mode build, choose build unless that makes no sense at all."
+
+/// What was said and done, for a Claude. One that may build doesn't get what came from pages.
+fn Tiny.story(b: Tiny, thread: u64, until: u32, pages: bool) -> str {
+    let out: Vec<str> = []
+    for n in b.threads[thread].log {
+        if n.id >= until || n.wait { continue }
+        if n.kind == "me" { out.push("Person${if n.pics.is_empty() { "" } else { " (with ${n.pics.len()} pictures)" }}: ${n.text}") }
+        else if n.kind == "job" {
+            let state = if n.change != 0 && b.changes.any({ c => c.id == n.change }) { "it is on, as feature ${n.change}" } else if n.change != 0 { "taken back since, or replaced" } else { "not on" }
+            out.push("You built “${n.name}” ($state): ${n.text}")
+        }
+        else if n.page && !pages { out.push("You answered from the page, or used it. What came of it isn't shown here.") }
+        else if n.text != "" { out.push("You: ${n.text}") }
+    }
+    while out.len() > 60 { let _ = try out.remove(0) }
+    if out.is_empty() { "(nothing yet)" } else { std.text.join(out, "\n") }
+}
+
+fn Tiny.message_of(b: Tiny, id: u32) -> u32 { let i = b.job_at(id) ?? return 0; b.jobs[i].message }
+
+fn Tiny.think(mut b: Tiny, id: u32) needs { Web, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let i = b.job_at(id) ?? return
+    b.jobs[i].kind = .Think
+    b.jobs[i].stage = .Reading
+    b.jobs[i].due = std.sys.Clock.now() + 1_500_000_000
+    say("{\"do\":\"js\",\"id\":1,\"tag\":\"controls:$id\",\"v\":${quoted("return controls()")}}")
+}
+/// The interface has said which buttons it shows.
+fn Tiny.think_with(mut b: Tiny, id: u32, buttons: str) needs { Web, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let i = b.job_at(id) ?? return
+    if b.jobs[i].kind != Kind.Think || b.jobs[i].stage != Stage.Reading { return }
+    let k = b.thread_at(b.jobs[i].thread) ?? return
+    let tabs = [("${if t.id == b.active { "* " } else { "- " }}${host_of(t.url)}") for t in b.tabs]
+    let features: Vec<str> = []
+    for c in b.changes {
+        let can = [("“${x.name}”${if x.about == "" { "" } else { " (${x.about})" }}") for x in b.commands if x.feature == c.id]
+        features.push("${c.id}. ${c.name}: ${c.note}${if c.builtin { " [built in]" } else { "" }}${if c.off { " [off]" } else { "" }}${if can.is_empty() { "" } else { ". Commands: ${std.text.join(can, ", ")}" }}")
+    }
+    let going = [j.draft.name.clone() for j in b.jobs if j.kind == Kind.Build && j.thread != b.jobs[i].thread && j.draft.name != ""]
+    let words = "THE CONVERSATION SO FAR\n${b.story(k, b.jobs[i].message, false)}\n\nTHE BROWSER NOW\nTabs, by site (* is in front):\n${if tabs.is_empty() { "none" } else { std.text.join(tabs, "\n") }}\nFeatures:\n${if features.is_empty() { "none" } else { std.text.join(features, "\n") }}\nButtons shown: $buttons\n${if going.is_empty() { "" } else { "Being built in another conversation: ${std.text.join(going, ", ")}\n" }}Settings: look ${quoted(b.settings.look)}, search ${b.settings.search}, bar ${quoted(b.settings.bar)}, glass ${quoted(b.settings.more.get_cloned("glass") ?? "")}, accent ${quoted(b.settings.more.get_cloned("accent") ?? "")}, sleep ${quoted(b.settings.more.get_cloned("sleep") ?? "")}\nMode: ${b.jobs[i].mode}\n\nTHE NEW MESSAGE\n${b.jobs[i].words}"
+    if b.jobs[i].mode == "auto" { b.read_ahead(id) }
+    b.start_claude(id, if b.jobs[i].alone { "$words\n\n(The person took the page in front out of this message: it isn't about that page, so don't choose read or drive.)" } else { words })
+}
+
+fn list_of(v: std.json.Value, key: str) -> Vec<u32> {
+    let all = v.get(key) ?? std.json.Value.Null
+    let out: Vec<u32> = []
+    if (all.as_f64() ?? 0.0) > 0.0 { out.push((all.as_f64() ?? 0.0).to_u32()) }
+    for i in 0..all.len() { if all.at_view(i) is .Some(x) { let n = (x.as_f64() ?? 0.0).to_u32(); if n != 0 { out.push(n) } } }
+    out
+}
+
+/// What was decided. Words that are no JSON are taken as an answer.
+fn Tiny.decided(mut b: Tiny, id: u32, answer: str) needs { Web, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let i = b.job_at(id) ?? return
+    let v = object_in(answer) ?? { return b.end_job(id, if answer.trim() == "" { "I have no answer to that. Say it once more?" } else { answer.trim() }) }
+    let text = text_of(v, "text")
+    // A step that comes by itself is meant as an act with that one step.
+    let what = text_of(v, "do")
+    if what != "read" { b.drop_ahead(i) }
+    let lone = !(what is "say" | "read" | "act" | "drive" | "build")
+    match if lone { "act" } else { what } {
+        "read" => b.read(id)
+        "act" => {
+            let steps = if lone { std.json.Value.parse("[${v.encode()}]") ?? std.json.Value.Null } else { v.get("steps") ?? std.json.Value.Null }
+            let trouble = ""
+            let (thread, talk) = (b.jobs[i].thread, [text_of(s, "do") for s in list_in(steps) if text_of(s, "do").ends_with("talk")])
+            let sum = std.text.join([text_of(s, "v") for s in list_in(steps) if text_of(s, "do") == "sumtalk"], "")
+            for k in 0..std.num.min(steps.len(), 20) { if steps.at_view(k) is .Some(s) { let t = b.take_step(s.clone()); if t != "" { trouble = t } } }
+            b.end_job(id, if trouble != "" { trouble } else if text == "" { "Done." } else { text })
+            // What concerns the conversation itself comes last, as the answer belongs to it.
+            if talk.is_empty() { return }
+            if talk[0] == "droptalk" { b.drop_thread(thread) } else if talk[0] == "sumtalk" {
+                let k = b.thread_at(thread) ?? return
+                if sum.trim() == "" { return }
+                let nid = b.fresh()
+                let waits = [n.clone() for n in b.threads[k].log if n.wait]
+                b.threads[k].log = [Note { id: nid, kind: "it", text: "**What we had so far**\n$sum" }]
+                for n in waits { b.threads[k].log.push(n.clone()) }
+            } else { if b.thread_at(thread) is .Some(k) { b.threads[k].unread = false }; if b.thread == thread { b.new_thread() } }
+        }
+        "drive" => b.drive(id, text_of(v, "goal"))
+        "build" => {
+            let jobs = v.get("jobs") ?? std.json.Value.Null
+            if jobs.len() == 0 { return b.end_job(id, if text == "" { "I’m not sure what to build. Tell me a little more?" } else { text }) }
+            let (thread, note, message) = (b.jobs[i].thread, b.jobs[i].note, b.jobs[i].message)
+            let k = b.thread_at(thread) ?? return
+            let at = b.threads[k].log.find_index({ n => n.id == note }) ?? return
+            // What is built later waits below, where it can be taken back.
+            for q in 1..std.num.min(jobs.len(), 8) {
+                let x = jobs.at_view(q) ?? continue
+                let nid = b.fresh()
+                b.threads[k].log.insert(at + q, Note { id: nid, kind: "job", name: text_of(x, "name"), text: text_of(x, "brief"), wait: true, mode: x.encode() }) catch { _ => {} }
+            }
+            b.threads[k].log[at].kind = "job"
+            if jobs.at_view(0) is .Some(x) { let _ = message; b.build(id, x.clone()) }
+        }
+        _ => b.end_job(id, if text == "" { answer.trim() } else { text })
+    }
+}
+fn list_in(v: std.json.Value) -> Vec<std.json.Value> { let out: Vec<std.json.Value> = []; for k in 0..v.len() { if v.at_view(k) is .Some(x) { out.push(x.to_owned()) } }; out }
+fn object_in(s: str) -> Option<std.json.Value> {
+    let from = s.find("{") ?? return .None
+    let to = s.rfind("}") ?? return .None
+    if to < from { return .None }
+    let v = std.json.Value.parse(s[from..to + 1].clone()) ?? return .None
+    if text_of(v, "do") == "" { .None } else { .Some(v) }
+}
+
+/// A tab by its number, or by words of its name or address.
+fn Tiny.tab_by(b: Tiny, words: str) -> u32 {
+    let w = std.text.lower(words.trim())
+    if w == "" { return b.active }
+    for t in b.tabs { if std.text.lower(host_of(t.url)).contains(w) { return t.id } }
+    for t in b.tabs { if std.text.lower("${t.title} ${t.url}").contains(w) { return t.id } }
+    for part in w.split(" ") { if part.len() > 3 { for t in b.tabs { if std.text.lower("${t.title} ${t.url}").contains(part) { return t.id } } } }
+    0
+}
+
+/// Does one thing in the browser. Gives what went wrong, or "".
+fn Tiny.take_step(mut b: Tiny, s: std.json.Value) -> str needs { Web, std.sys.Fs, std.sys.Random, std.sys.Env } {
+    let v = text_of(s, "v")
+    let f = number_of(s, "feature")
+    match text_of(s, "do") {
+        "open" => b.open(place_for(v), true)
+        "go" => if b.active == 0 { b.open(place_for(v), true) } else { b.go_to(b.active, place_for(v)) }
+        "tab" => { let t = b.tab_by(v); if t == 0 { return "I see no tab like “$v”." }; b.show_tab(t) }
+        "close" => { let t = b.tab_by(v); if t == 0 { return "I see no tab like “$v”." }; b.close(t) }
+        "back" | "forward" | "reload" => say("{\"do\":\"${text_of(s, "do")}\",\"id\":${b.active}}")
+        "zoom" | "find" => face_js("steps.${text_of(s, "do")}?.(${quoted(v)})")
+        "scroll" => if b.active != 0 { say("{\"do\":\"js\",\"id\":${b.active},\"v\":${quoted(match v { "top" => "scrollTo({top:0,behavior:'smooth'})", "bottom" => "scrollTo({top:document.documentElement.scrollHeight,behavior:'smooth'})", "up" => "scrollBy({top:-innerHeight*.8,behavior:'smooth'})", _ => "scrollBy({top:innerHeight*.8,behavior:'smooth'})" })}}") }
+        "inspect" => say("{\"do\":\"inspect\",\"id\":${b.active}}")
+        "features" => face_js("openChanges()")
+        "switch" => { let i = b.changes.find_index({ c => c.id == f }) ?? return "There is no such feature."; if b.changes[i].off == is_on(s, "on") { b.switch(f) } }
+        "remove" => { if !b.changes.any({ c => c.id == f }) { return "There is no such feature." }; b.undo(f) }
+        "command" => { if !b.commands.any({ c => c.feature == f && c.name == v }) { return "That feature has no command “$v”." }; face_js("__heard('command',${quoted("$f:$v")})") }
+        "press" => face_js("pressButton(${quoted(v)})")
+        "set" => { let k = text_of(s, "k"); if !good_setting(k, v) { return "I can’t set that. You find all settings with ⌘,." }; face_js("tell({do:'set',k:${quoted(k)},v:${quoted(v)}})") }
+        "newtalk" | "droptalk" | "sumtalk" => {}
+        _ => return "I don’t know how to do that."
+    }
+    ""
+}
+
+test "decisions are read out of what Claude says" {
+    let .Some(v) = object_in("Sure: {\"do\":\"act\",\"steps\":[{\"do\":\"back\"}],\"text\":\"Back.\"}") else { assert false; return }
+    assert text_of(v, "do") == "act"
+    assert object_in("just words") is .None && object_in("{\"x\":1}") is .None && object_in("}{") is .None
+    let n = std.json.Value.parse("{\"a\":[1,2],\"b\":3,\"c\":0}") ?? std.json.Value.Null
+    assert list_of(n, "a").len() == 2 && list_of(n, "b").len() == 1 && list_of(n, "c").is_empty() && list_of(n, "d").is_empty()
+}

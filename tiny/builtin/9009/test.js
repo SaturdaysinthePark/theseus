@@ -1,0 +1,1 @@
+(() => { const n = asked.length; show({ ...now, active: 1, tabs: [{ id: 1, key: 'a', url: 'https://a.example', title: 'A' }, { id: 2, key: 'b', url: 'https://b.example', title: 'B' }] }); restNow(0); const s = asked.slice(n).filter(m => m.do === 'sleep').map(m => m.id); if (s.join() !== '2') throw new Error('It slept ' + s); return true; })()

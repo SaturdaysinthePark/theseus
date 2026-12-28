@@ -1,0 +1,1 @@
+theseus.keys('cmd+p', () => theseus.tell({ do: 'print' })); theseus.command('print', 'prints the page in front', () => theseus.tell({ do: 'print' })); siteLines.push(at(32, () => siteRow('print', 'Print…', () => theseus.tell({ do: 'print' }), '⌘P')));

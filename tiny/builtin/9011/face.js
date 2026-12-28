@@ -1,0 +1,1 @@
+const float = () => theseus.tell({ do: 'float' }); theseus.keys('cmd+shift+p', float); theseus.command('float the video', 'puts the video of this page into a small window above all apps, or back', float); siteLines.push(at(23, () => siteRow('float', 'Float the video', float, '⇧⌘P')));

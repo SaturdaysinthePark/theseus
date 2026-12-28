@@ -1,0 +1,5 @@
+/out/
+/.blood/
+/website/
+node_modules/
+.DS_Store

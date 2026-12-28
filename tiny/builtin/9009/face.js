@@ -1,0 +1,3 @@
+const seen = new Map; theseus.watch(s => { for (const t of s.tabs) if (t.id === s.active || !seen.has(t.id)) seen.set(t.id, Date.now()); });
+const wait = () => { const v = theseus.state.settings?.sleep; return v === 'never' ? Infinity : (+v || 30) * 60000; }, rest = after => { for (const t of theseus.state.tabs) if (t.id !== theseus.state.active && !t.asleep && !t.loading && Date.now() - (seen.get(t.id) ?? 0) >= after) theseus.tell({ do: 'sleep', id: t.id }); };
+theseus.every(1, () => rest(wait())); theseus.command('put other tabs to sleep', 'all tabs but the one in front give their memory back now', () => rest(0)); globalThis.restNow = rest;
