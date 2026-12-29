@@ -70,8 +70,16 @@ fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env
     match text_of(q, "what") {
         "memory" => {
             if v.len() > 9_000_000 { return b.reply(n, false, quoted("That is too much to remember.")) }
-            b.changes[i].kept = v.clone()
-            let _ = try std.sys.Fs.write_atomic(if b.changes[i].builtin { "${b.data}/builtin-$id.json" } else { "${b.data}/changes/$id/memory.json" }, std.bytes.of_str(v))
+            // Only what is new comes, and only that is written. A game that saves doesn't write itself each time.
+            let had = parts_of(b.changes[i].kept)
+            let news = [p.0.clone() for p in parts_of(v) if !had.any({ h => h.0 == p.0 && h.1 == p.1 })]
+            if !is_object(v) { return b.reply(n, false, quoted("That can’t be remembered.")) }
+            let gone = strings_of(q, "gone")
+            let all = joined(b.changes[i].kept, v)
+            if !gone.is_empty() { all = whole_of([p.clone() for p in parts_of(all) if !gone.contains(p.0)]) }
+            if all.len() > 9_000_000 { return b.reply(n, false, quoted("That is too much to remember.")) }
+            b.changes[i].kept = all.clone()
+            write_memory(b.memory_at(i), all, news, gone)
             b.reply(n, true, "true")
         }
         "keys" => {
@@ -80,12 +88,16 @@ fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env
             say("{\"do\":\"keys\",\"v\":[${std.text.join([quoted(k.combo) for k in b.keys], ",")}]}")
             b.reply(n, true, "true")
         }
+        // A small note with one button, that goes by itself. It never takes the place of a question.
+        "offer" => say("{\"do\":\"note\",\"soft\":true,\"tag\":\"$n\",\"title\":${quoted(text_of(q, "title"))},\"text\":${quoted(text_of(q, "text"))},\"yes\":${quoted(if text_of(q, "yes") == "" { "OK" } else { text_of(q, "yes") })}}")
         "command" => { b.commands.push(Command { feature: id, name: v, about: text_of(q, "about") }); b.reply(n, true, "true") }
         "menu" => {
             b.lines.push(Line { feature: id, line: number_of(q, "line"), label: text_of(q, "label"), on: text_of(q, "on") })
             say("{\"do\":\"menus\",\"v\":[${std.text.join([("{\"n\":${l.line},\"label\":${quoted(l.label)},\"on\":${quoted(l.on)}}") for l in b.lines], ",")}]}")
             b.reply(n, true, "true")
         }
+        // The whole right-click menu, in order.
+        "contextmenu" => { say("{\"do\":\"menuplan\",\"v\":${(q.get("plan") ?? std.json.Value.Null).encode()}}"); b.reply(n, true, "true") }
         "history" => if b.changes[i].history { b.reply(n, true, b.look_back(v, number_of(q, "most"))) } else { b.reply(n, false, quoted("change.json must say \"history\": true.")) }
         "fetch" => {
             let host = host_of(text_of(q, "url")).split(":")[0].clone()
@@ -247,7 +259,7 @@ fn Tiny.visited(mut b: Tiny, url: str, title: str) needs { std.sys.Clock } {
 
 /// The tabs, for the next time.
 fn Tiny.keep_tabs(mut b: Tiny) needs { std.sys.Fs, std.sys.Random } {
-    let now = "[${std.text.join([("{\"key\":\"${t.key}\",\"url\":${quoted(t.url)},\"title\":${quoted(t.title)},\"muted\":${t.muted},\"named\":${quoted(t.named)},\"front\":${t.id == b.active}}") for t in b.tabs if t.url != "" && !t.private], ",")}]"
+    let now = "[${std.text.join([("{\"key\":\"${t.key}\",\"url\":${quoted(t.url)},\"title\":${quoted(t.title)},\"muted\":${t.muted},\"named\":${quoted(t.named)},\"front\":${t.id == b.active}}") for t in b.tabs if t.url != "" && !t.private && !t.url.starts_with("webkit-extension:")], ",")}]"
     if now == b.kept_tabs { return }
     b.kept_tabs = now.clone()
     let _ = keep_sealed(b.data, b.seal, "tabs", now)
@@ -260,7 +272,7 @@ fn Tiny.bring_back(mut b: Tiny) needs { Web, std.sys.Fs, std.sys.Random } {
         let v = all.at_view(i) ?? continue
         let id = b.next
         b.next += 1
-        b.tabs.push(Tab { id, key: text_of(v, "key"), url: text_of(v, "url"), title: text_of(v, "title"), loading: false, asleep: true, muted: is_on(v, "muted"), named: text_of(v, "named") })
+        b.tabs.push(Tab { id, key: text_of(v, "key"), url: text_of(v, "url"), title: text_of(v, "title"), loading: false, asleep: true, muted: is_on(v, "muted"), icon: b.icons.get_cloned(host_of(text_of(v, "url"))) ?? "", named: text_of(v, "named") })
         if is_on(v, "muted") { say("{\"do\":\"mute\",\"id\":$id,\"on\":true}") }
         if is_on(v, "front") { front = id }
     }

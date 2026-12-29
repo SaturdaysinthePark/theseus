@@ -1,0 +1,186 @@
+/// Where a feature stands in the list of them: under which topic, and whether it only adds to another one. This is about the list
+/// alone. Putting things in order never makes a feature, and never touches the code of one.
+/// And what features remember, kept in pieces, so that a small new thing doesn't write a large old one again.
+namespace tiny
+
+/// What was said about a feature's place, by its builder or in the chat. It goes before what can be guessed.
+struct Place { feature: u32, topic: str = "", under: u32 = 0 }
+
+fn Place.told(p: Place) -> str { "\"topic\":${quoted(p.topic)},\"under\":${p.under}" }
+
+const PLAIN_TOPICS: [(str, str); 21] = [("game", "Play"), ("music", "Play"), ("video", "Play"), ("player", "Play"), ("bookmark", "Tabs and bookmarks"), ("tab", "Tabs and bookmarks"), ("tabs", "Tabs and bookmarks"), ("pins", "Tabs and bookmarks"), ("sidebar", "Tabs and bookmarks"), ("spaces", "Tabs and bookmarks"), ("bookmarks", "Tabs and bookmarks"), ("theme", "Look"), ("glass", "Look"), ("wallpaper", "Look"), ("colour", "Look"), ("color", "Look"), ("icon", "Look"), ("notes", "Tools"), ("extensions", "Tools"), ("timer", "Tools"), ("weather", "Tools")]
+
+/// The ids that a script gives to things it makes: `btn.id = 'gbbtn'`.
+fn ids_made(js: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = js.split(".id")
+    for k in 1..parts.len() {
+        let p = parts[k].trim()
+        if !p.starts_with("=") || p.starts_with("==") { continue }
+        let q = p[1..p.len()].trim()
+        if q.len() < 3 || !(q.starts_with("'") || q.starts_with("\"")) { continue }
+        let mark = q[0..1].clone()
+        let rest = q[1..q.len()].clone()
+        let name = rest.split(mark)[0].clone()
+        if name.len() > 2 && name.len() < 40 { out.push(name) }
+    }
+    out
+}
+/// Whether one only works on what the other made: it reaches for its things, and makes none of its own.
+fn adds_to(c: Change, other: Change) -> bool {
+    if c.id == other.id || c.builtin || other.builtin || c.face_js == "" || c.applet != "" || !ids_made(c.face_js).is_empty() { return false }
+    ids_made(other.face_js).any({ n => c.face_js.contains("$$('$n')") || c.face_js.contains("$$(\"$n\")") || c.face_js.contains("getElementById('$n')") })
+}
+fn topic_of(c: Change) -> str {
+    if !c.on_face() && c.on_pages() { return "Websites" }
+    if c.on_face() && c.face_js == "" { return "Look" }
+    // The name says more than the note does.
+    for words in [c.name.clone(), c.note.clone()] {
+        let plain = ""
+        for ch in std.text.lower(words).chars() { if ch >= 'a' && ch <= 'z' { plain.push_char(ch) } else { plain.push(" ") } }
+        for w in plain.split(" ") { for t in PLAIN_TOPICS { if t.0 == w { return t.1.clone() } } }
+    }
+    "Tools"
+}
+/// A topic is a few plain words for a heading.
+fn plain_topic(t: str) -> str { let s = t.replace("\n", " ").replace("\r", " ").trim(); if s.len() > 40 { s[0..s.floor_char_boundary(40)].trim().clone() } else { s.clone() } }
+
+fn read_places(kept: str) -> Vec<Place> {
+    [Place { feature: number_of(v, "feature"), topic: plain_topic(text_of(v, "topic")), under: number_of(v, "under") } for v in list_in(std.json.Value.parse(kept) ?? std.json.Value.Null) if number_of(v, "feature") != 0]
+}
+fn Tiny.said_places(b: Tiny) -> Vec<Place> { read_places(b.settings.more.get_cloned("topics") ?? "[]") }
+/// Under which topic, and below which other feature, one stands now.
+fn Tiny.place_of(b: Tiny, c: Change, said: Vec<Place>) -> Place {
+    let topic = c.topic.clone()
+    let under = c.part
+    let told = false
+    if said.find_index({ p => p.feature == c.id }) is .Some(k) { told = true; under = said[k].under; if said[k].topic != "" { topic = said[k].topic.clone() } }
+    if under == 0 && !told { if b.changes.find_index({ x => adds_to(c, x) }) is .Some(k) { under = b.changes[k].id } }
+    // Only one step deep, never below itself, and only below what is there.
+    if under == c.id || !b.changes.any({ x => x.id == under && !x.builtin }) { under = 0 }
+    if under != 0 {
+        let above = b.changes.find_index({ x => x.id == under }) ?? 0
+        let up = if said.find_index({ p => p.feature == under }) is .Some(k) { said[k].under } else if b.changes[above].part != 0 { b.changes[above].part } else { 0 }
+        if up != 0 && b.changes.any({ x => x.id == up }) { under = if up == c.id { 0 } else { up } }
+    }
+    Place { feature: c.id, topic: if topic == "" { topic_of(c) } else { topic }, under }
+}
+/// What stands below a feature, and so goes on and off with it.
+fn Tiny.below(b: Tiny, id: u32) -> Vec<u32> { let said = b.said_places(); [c.id for c in b.changes if !c.builtin && c.id != id && b.place_of(c, said).under == id] }
+fn Tiny.keep_places(mut b: Tiny, all: Vec<Place>) needs { std.sys.Fs } {
+    let rows = [("{\"feature\":${p.feature},\"topic\":${quoted(p.topic)},\"under\":${p.under}}") for p in all if b.changes.any({ c => c.id == p.feature })]
+    b.settings.more.insert("topics", "[${std.text.join(rows, ",")}]")
+    b.keep_settings()
+}
+/// The chat, or the person through it, puts features in order. Gives what went wrong, or "".
+fn Tiny.arrange(mut b: Tiny, rows: Vec<std.json.Value>) -> str needs { std.sys.Fs } {
+    let all = b.said_places()
+    let some = false
+    for v in rows {
+        let f = number_of(v, "feature")
+        let c = b.changes.find_index({ x => x.id == f && !x.builtin }) ?? continue
+        let was = b.place_of(b.changes[c], all)
+        let topic = if text_of(v, "topic") == "" { was.topic } else { plain_topic(text_of(v, "topic")) }
+        let under = if v.get_view("under").is_some() { number_of(v, "under") } else { was.under }
+        all.retain({ p => p.feature != f })
+        all.push(Place { feature: f, topic, under })
+        some = true
+    }
+    if !some { return "I see no such features of yours." }
+    b.keep_places(all)
+    ""
+}
+/// A new version stands where the old one stood, and what was below that is below it.
+fn Tiny.hand_place(mut b: Tiny, old: Vec<u32>, to: u32) needs { std.sys.Fs } {
+    let all = b.said_places()
+    let said = all.clone()
+    for c in b.changes { if c.id != to && !old.contains(c.id) { let p = b.place_of(c, said); if old.contains(p.under) { all.retain({ x => x.feature != c.id }); p.under = to; all.push(p) } } }
+    if said.find_index({ p => old.contains(p.feature) }) is .Some(k) { let p = said[k].clone(); if old.contains(p.under) { p.under = 0 }; p.feature = to; all.retain({ x => x.feature != to }); all.push(p) }
+    if all.len() != said.len() || old.len() != 0 && !all.is_empty() { b.keep_places(all) }
+}
+
+/// The parts of an object as they are written, each name with its quotes. Nothing is read as a number and written anew, so
+/// nothing changes on the way. Empty for what is no object.
+fn parts_of(json: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let s = json.trim()
+    if s.len() < 2 || s.byte(0) != '{' { return out }
+    let deep = 0i64
+    let from = 1u64
+    let name = ""
+    let at = 1u64
+    while at < s.len() {
+        let c = s.byte(at)
+        if c == '"' {
+            at += 1
+            while at < s.len() && s.byte(at) != '"' { at += if s.byte(at) == '\\' { 2 } else { 1 } }
+        } else if c == '{' || c == '[' { deep += 1 }
+        else if deep == 0 && c == ':' { name = s[from..at].trim().clone(); from = at + 1 }
+        else if deep == 0 && (c == ',' || c == '}') { if name != "" { out.push((name.clone(), s[from..at].trim().clone())) }; name = ""; from = at + 1; if c == '}' { return out } }
+        else if c == '}' || c == ']' { deep -= 1 }
+        at += 1
+    }
+    out
+}
+fn whole_of(parts: Vec<(str, str)>) -> str { "{${std.text.join([("${p.0}:${p.1}") for p in parts], ",")}}" }
+/// What was remembered, with what is new in place of what had the same name.
+fn joined(was: str, new: str) -> str {
+    let all = parts_of(was)
+    for p in parts_of(new) { if all.find_index({ x => x.0 == p.0 }) is .Some(k) { all[k] = p.clone() } else { all.push(p.clone()) } }
+    whole_of(all)
+}
+fn is_object(json: str) -> bool { json.trim().starts_with("{") && (try std.json.Value.parse(json)).is_ok() }
+fn piece_name(key: str) -> str { let h = 1469598103934665603u64; for x in key.chars() { h = (h ^ x.to_u64()).wrapping_mul(1099511628211) }; "$h" }
+/// From this many letters on, a thing has a file of its own.
+const LARGE: u64 = 16_000
+/// `at` is a path without its end: `.../memory` has its small things in memory.json, and each large one in a memory-….json.
+fn pieces(at: str) -> Vec<str> needs { std.sys.Fs } {
+    let k = at.rfind("/") ?? return []
+    let (dir, start) = (at[0..k].clone(), "${at[k + 1..at.len()]}-")
+    [("$dir/${e.name}") for e in std.sys.Fs.list(dir) ?? [] if e.name.starts_with(start) && e.name.ends_with(".json")]
+}
+fn read_memory(at: str) -> str needs { std.sys.Fs } {
+    let all = std.sys.Fs.read_text("$at.json") ?? "{}"
+    if !is_object(all) { all = "{}" }
+    for f in pieces(at) { let one = std.sys.Fs.read_text(f) ?? continue; if is_object(one) { all = joined(all, one) } }
+    all
+}
+/// Writes what is new: `news` are the names, with their quotes, that differ from what the files say.
+fn write_memory(at: str, all: str, news: Vec<str>, gone: Vec<str>) needs { std.sys.Fs } {
+    let had = pieces(at)
+    let small: Vec<(str, str)> = []
+    let few = !gone.is_empty() || !(std.sys.Fs.exists("$at.json") ?? false)
+    for k in gone { let _ = try std.sys.Fs.remove("$at-${piece_name(k)}.json") }
+    for p in parts_of(all) {
+        let file = "$at-${piece_name(p.0)}.json"
+        let own = had.contains(file)
+        if !own && p.1.len() < LARGE { if news.contains(p.0) { few = true }; small.push(p.clone()); continue }
+        if own && !news.contains(p.0) { continue }
+        // A large one is only left out of the common file once it is safe in its own.
+        if (try std.sys.Fs.write_atomic(file, std.bytes.of_str("{${p.0}:${p.1}}"))).is_err() { small.push(p.clone()) }
+        if !own { few = true }
+    }
+    if few { let _ = try std.sys.Fs.write_atomic("$at.json", std.bytes.of_str(whole_of(small))) }
+}
+fn Tiny.memory_at(b: Tiny, i: u64) -> str { if b.changes[i].builtin { "${b.data}/builtin-${b.changes[i].id}" } else { "${b.data}/changes/${b.changes[i].id}/memory" } }
+
+test "what is remembered is taken apart and put together to the letter" {
+    let s = "{\"a\":1798502857.010653,\"b,}\":{\"x\":[1,2,{\"y\":\"}\\\"\"}]},\"c\":\"a:b\",\"d\":null}"
+    assert parts_of(s).len() == 4 && whole_of(parts_of(s)) == s && parts_of(s)[1].0 == "\"b,}\"" && parts_of("[1]").is_empty() && parts_of("{}").is_empty()
+    assert joined(s, "{\"c\":2,\"e\":[]}") == "{\"a\":1798502857.010653,\"b,}\":{\"x\":[1,2,{\"y\":\"}\\\"\"}]},\"c\":2,\"d\":null,\"e\":[]}"
+    assert joined("{}", "{\"a\":1}") == "{\"a\":1}" && joined("{\"rom\":1}", "{}") == "{\"rom\":1}"
+}
+test "features that belong together are found by what they work on" {
+    let b = Tiny { data: "/x", html: "", claude: "" }
+    b.changes.push(Change { id: 10, name: "Game Boy", face_js: "const box=el('aside');box.id = 'gbc';" })
+    b.changes.push(Change { id: 11, name: "Game Boy in the sidebar", face_js: "$$('foot').before($$('gbc'))" })
+    b.changes.push(Change { id: 12, name: "Extensions button", face_js: "b.id = 'extsbtn';$$('gbc').after(b)" })
+    b.changes.push(Change { id: 13, name: "Starry sky", face_css: "a{}" })
+    b.changes.push(Change { id: 14, name: "No walls", site: "x.com", page_js: "1" })
+    assert b.below(10).len() == 1 && b.below(10)[0] == 11 && b.below(12).is_empty()
+    let none: Vec<Place> = []
+    assert b.place_of(b.changes[0], none).topic == "Play" && b.place_of(b.changes[2], none).topic == "Tools" && b.place_of(b.changes[3], none).topic == "Look" && b.place_of(b.changes[4], none).topic == "Websites"
+    // What was said goes before what is guessed, and nothing stands below itself, or below what isn't there.
+    let said: Vec<Place> = [Place { feature: 11, topic: "Old games", under: 0 }, Place { feature: 13, under: 13 }, Place { feature: 14, under: 99 }]
+    assert b.place_of(b.changes[1], said).under == 0 && b.place_of(b.changes[1], said).topic == "Old games" && b.place_of(b.changes[3], said).under == 0 && b.place_of(b.changes[4], said).under == 0
+}

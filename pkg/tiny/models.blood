@@ -2,7 +2,7 @@
 /// them and keeps the keys. What they say is written in the lines of Claude Code, so nothing else needs to know.
 namespace tiny
 
-const WITHOUT_TOOLS: str = "\n\nYou have no file tools here. Give each file whole in your answer, between two lines of its own, like this:\n<<<file change.json\n...\n>>>file\nAfter the files, write the one or two sentences to the person."
+const WITHOUT_TOOLS: str = "\n\nYou have no file tools here. Give each file whole in your answer, by its plain name and without a folder, between two lines of its own, like this:\n<<<file change.json\n...\n>>>file\nAfter the files, write the one or two sentences to the person."
 const MAY_WRITE: [str; 12] = ["change.json", "page.js", "page.css", "face.js", "face.css", "test.js", "page-test.js", "check.js", "page-check.js", "applet.html", "applet-check.js", "cannot.txt"]
 
 /// The files in an answer, and what is left of it without them.
@@ -12,12 +12,24 @@ fn files_in(answer: str) -> (Vec<(str, str)>, str) {
     let name = ""
     let body = ""
     for line in answer.lines() {
-        if name == "" && line.starts_with("<<<file ") { name = line[8..line.len()].trim().clone(); body = "" }
+        // Some models forget the end of a file. The next one begins all the same.
+        if name != "" && line.starts_with("<<<file ") { if MAY_WRITE.any({ m => m == name }) { files.push((name.clone(), body.clone())) }; name = "" }
+        // `feature-3/face.css` is the new face.css of what was feature 3.
+        if name == "" && line.starts_with("<<<file ") { name = line[8..line.len()].trim().clone(); if name.starts_with("feature-") { let p = name.split("/"); if p.len() == 2 { name = p[1].clone() } }; body = "" }
         else if name != "" && line.trim() == ">>>file" { if MAY_WRITE.any({ m => m == name }) { files.push((name.clone(), body.clone())) }; name = "" }
         else if name != "" { body.push(line); body.push("\n") }
         else { rest.push(line); rest.push("\n") }
     }
+    // Or that of the last one. What follows the end of an object is said to the person, and no part of it.
+    if name != "" && MAY_WRITE.any({ m => m == name }) {
+        if name.ends_with(".json") && (try body.rfind("}")) is .Ok(k) { rest.push(body[k + 1..body.len()]); body = body[0..k + 1].clone() }
+        files.push((name.clone(), body.clone()))
+    }
     (move files, rest.trim().clone())
+}
+test "files whose end was forgotten are taken all the same" {
+    let (files, rest) = files_in("<<<file face.css\na{}\n<<<file face.js\n1\n>>>file\n<<<file change.json\n{\"a\":{}}\nIt is there.")
+    assert files.len() == 3 && files[0].1 == "a{}\n" && files[1].1 == "1\n" && files[2].1 == "{\"a\":{}}" && rest == "It is there."
 }
 
 /// The same for a ChatGPT plan. It has no tools, and OpenAI keeps nothing of it for later.
@@ -52,7 +64,7 @@ fn model_body(way: str, model: str, system: str, talk: Vec<(str, str)>, pics: Ve
 fn Settings.elsewhere(s: Settings) -> bool { s.base != "" }
 /// The model for a kind of work: building can have one of its own.
 fn Settings.pick(s: Settings, kind: Kind) -> Pick { if kind == Kind.Build && s.split { s.build.clone() } else { Pick { base: s.base.clone(), way: s.way.clone(), name: s.service.clone(), model: s.model.clone() } } }
-fn Pick.there(p: Pick) -> str { if p.model != "" && !(p.model is "opus" | "haiku" | "sonnet") { p.model.clone() } else if p.way == "claude" { "claude-sonnet-5-6" } else { "" } }
+fn Pick.there(p: Pick) -> str { if p.way == "copilot" { "auto" } else if p.model != "" && !(p.model is "opus" | "haiku" | "sonnet") { p.model.clone() } else if p.way == "claude" { "claude-sonnet-5-6" } else { "" } }
 /// What Claude Code calls the model. When a small one failed twice at building, the next one up takes over.
 fn Pick.claude(p: Pick, tries: u32) -> str { if p.model == "" || p.model == "haiku" && tries > 2 { "sonnet" } else { p.model.clone() } }
 fn Pick.told(p: Pick) -> str { "{\"base\":${quoted(p.base)},\"way\":${quoted(p.way)},\"name\":${quoted(p.name)},\"model\":${quoted(p.model)}}" }
@@ -93,7 +105,7 @@ fn Tiny.start_model(mut b: Tiny, id: u32, words: str) needs { Web, std.sys.Proce
     let pick = b.settings.pick(kind)
     let model = pick.there()
     if model == "" { return b.fail(id, "Choose a model first: Settings, Models.") }
-    let system = match kind { .Build => "$ABOUT_CHANGES${b.html}$WITHOUT_TOOLS", .Think => ABOUT_THINKING.clone(), .Read => ABOUT_QUESTIONS.clone(), .Drive => ABOUT_ACTING.clone() }
+    let system = match kind { .Build => "$ABOUT_CHANGES${interface_for(b.html, b.jobs[i].ground)}$WITHOUT_TOOLS", .Think => ABOUT_THINKING.clone(), .Read => ABOUT_QUESTIONS.clone(), .Drive => ABOUT_ACTING.clone() }
     // Deciding and reading stand alone. Building and using a page go on from what was said before.
     if kind == Kind.Think || kind == Kind.Read || b.jobs[i].talked_as != kind { b.jobs[i].talk = [] }
     b.jobs[i].talked_as = kind

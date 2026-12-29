@@ -106,13 +106,31 @@ fn Tiny.about_pages(b: Tiny, i: u64, all: bool) -> str needs { std.sys.Random } 
     let note = if b.jobs[i].left_out == "" { "" } else { "Not among them, and to be named in one short sentence at the end: ${b.jobs[i].left_out}\n\n" }
     let some = if part && share == 1 { "These are the parts of a long page that fit the question, with gaps marked […]. If the answer isn’t in them, or needs all of the page, answer with $NEED_ALL and nothing else.\n\n" } else { "" }
     let many = if share > 1 { "There are $share pages. Say which page a fact comes from, by its short name.\n\n" } else { "" }
-    "The conversation so far:\n${b.story(k, b.jobs[i].message, true)}\n\n$told$some$many${note}The person asks now: ${b.jobs[i].words}"
+    "The conversation so far:\n${b.story(k, b.jobs[i].message, true)}\n\n$told$some$many${note}The person asks now: ${if b.jobs[i].point != "" && b.jobs[i].asks != "" { b.jobs[i].asks.clone() } else { b.jobs[i].words.clone() }}"
+}
+/// The page behind a link has come, without being opened.
+fn Tiny.link_read(mut b: Tiny, id: u32, status: u32, v: str) needs { Web, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let i = b.job_at(id) ?? return
+    if b.jobs[i].kind != Kind.Read || b.jobs[i].stage != Stage.Reading { return }
+    let p = std.json.Value.parse(v) ?? std.json.Value.Null
+    if status != 200 || text_of(p, "text").trim() == "" { return b.end_job(id, "I can’t read that page without opening it. It may want a sign-in, or it answers with nothing.") }
+    b.jobs[i].pages = [read_page(text_of(p, "url"), v)]
+    let words = b.about_pages(i, true)
+    b.edit(id, "")
+    b.start_claude(id, words)
 }
 /// The page in front has said what is on it.
 fn Tiny.has_read(mut b: Tiny, id: u32, told: str) needs { Web, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let i = b.job_at(id) ?? return
     if b.jobs[i].kind != Kind.Read || b.jobs[i].stage != Stage.Reading { return }
     b.jobs[i].pages = if told == "" { [] } else if b.at(b.page_of(i)) is .Some(t) { [read_page(b.tabs[t].url, told)] } else { [] }
+    if b.jobs[i].point != "" {
+        let v = std.json.Value.parse(b.jobs[i].point) ?? std.json.Value.Null
+        let says = text_of(v, "text")
+        if says != "" && !b.jobs[i].pages.is_empty() { b.jobs[i].pages[0].picked = says.clone() }
+        if says != "" && b.jobs[i].pages.is_empty() { b.jobs[i].pages = [Page { url: "", picked: says }] }
+        b.jobs[i].asks = "${b.jobs[i].words}\n(“This” is ${pointing(b.jobs[i].point, false)} that they point at${if b.jobs[i].pics.is_empty() { "" } else { "; the picture shows it" }}.)"
+    }
     let words = b.about_pages(i, false)
     b.start_claude(id, words)
 }

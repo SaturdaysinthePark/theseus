@@ -1,0 +1,60 @@
+/// Commands of the person's own for the chat: a name after a slash, and what they mean by it. They are words and nothing more. What they
+/// lead to goes the same way as if it had been typed, with the same questions. Only the person makes them, here or by saying so in the chat.
+namespace tiny
+
+struct Slash { name: str, text: str }
+
+/// What the chat itself understands. These names can't be taken.
+const SLASHES: [str; 10] = ["clear", "delete", "sum", "undo", "ask", "build", "create", "features", "commands", "help"]
+fn slash_name(s: str) -> str { let n = std.text.lower(s.trim()); while n.starts_with("/") { n = n[1..n.len()].clone() }; n }
+/// Why a name won't do, or "".
+fn bad_slash(name: str) -> str {
+    if name == "" { return "It needs a name." }
+    if name.len() > 30 { return "The name is too long." }
+    for c in name.chars() { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return "A name has only letters, numbers, - and _." } }
+    if SLASHES.any({ s => s == name }) { return "/$name is one of the chat’s own." }
+    ""
+}
+fn read_slashes(kept: str) -> Vec<Slash> { [Slash { name: text_of(v, "name"), text: text_of(v, "text") } for v in list_in(std.json.Value.parse(kept) ?? std.json.Value.Null) if bad_slash(text_of(v, "name")) == "" && text_of(v, "text") != ""] }
+fn slashes_text(all: Vec<Slash>) -> str { "[${std.text.join([("{\"name\":${quoted(s.name)},\"text\":${quoted(s.text)}}") for s in all], ",")}]" }
+/// Makes one, or changes it: `was` is the name it had. Gives what is wrong, or "".
+fn Tiny.keep_slash(mut b: Tiny, was: str, name_: str, text_: str) -> str needs { std.sys.Fs, std.sys.Random } {
+    let (name, text) = (slash_name(name_), text_.trim().clone())
+    let no = bad_slash(name)
+    if no != "" { return no }
+    if text == "" { return "It needs to say what to do." }
+    if text.len() > 8000 { return "That is too long." }
+    if was != name && b.slashes.any({ s => s.name == name }) { return "There is a /$name already." }
+    if b.slashes.len() >= 200 && !b.slashes.any({ s => s.name == was }) { return "There are 200 already." }
+    if b.slashes.find_index({ s => s.name == was }) is .Some(i) { b.slashes[i] = Slash { name, text } } else { b.slashes.push(Slash { name, text }) }
+    let _ = keep_sealed(b.data, b.seal, "slashes", slashes_text(b.slashes))
+    ""
+}
+fn Tiny.drop_slash(mut b: Tiny, name: str) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let had = b.slashes.len()
+    b.slashes.retain({ s => s.name != name })
+    if b.slashes.len() == had { return false }
+    let _ = keep_sealed(b.data, b.seal, "slashes", slashes_text(b.slashes))
+    true
+}
+/// What is meant by a message that begins with one of them, with what was written after it. "" for any other message.
+fn meant(all: Vec<Slash>, words: str) -> str {
+    let w = words.trim()
+    if !w.starts_with("/") { return "" }
+    let end = 1u64
+    while end < w.len() && !(w.byte(end) == ' ' || w.byte(end) == '\n') { end += 1 }
+    let name = std.text.lower(w[1..end])
+    let i = all.find_index({ s => s.name == name }) ?? return ""
+    let rest = w[end..w.len()].trim().clone()
+    if rest == "" { all[i].text.clone() } else { "${all[i].text}\n\n$rest" }
+}
+/// What was said, for a model: the words themselves, and for a command what is meant by it.
+fn Note.words(n: Note) -> str { if n.full == "" { n.text.clone() } else { n.full.clone() } }
+
+test "a command of one's own says what is meant, and what else is taken for words" {
+    let all: Vec<Slash> = [Slash { name: "standup", text: "Go through my tabs" }]
+    assert meant(all, "/standup") == "Go through my tabs" && meant(all, " /Standup only work ") == "Go through my tabs\n\nonly work" && meant(all, "/standup\nshort") == "Go through my tabs\n\nshort"
+    assert meant(all, "/standups") == "" && meant(all, "/usr/bin") == "" && meant(all, "say /standup") == "" && meant(all, "/") == ""
+    assert bad_slash("clear") != "" && bad_slash("a b") != "" && bad_slash("") != "" && bad_slash("été") != "" && bad_slash("stand-up_2") == "" && slash_name(" /Stand ") == "stand"
+    assert read_slashes(slashes_text(all)).len() == 1 && read_slashes("[{\"name\":\"clear\",\"text\":\"x\"}]").is_empty()
+}

@@ -38,12 +38,12 @@ fn place_for(typed: str, search: str = "google") -> str {
     to
 }
 
-struct Tab { id: u32, key: str = "", asleep: bool = false, private: bool = false, icon: str = "", icon_of: str = "", noted: str = "", url: str = "", title: str = "", loading: bool = true, back: bool = false, forward: bool = false, failed: str = "", secure: bool = false, muted: bool = false, sound: bool = false, named: str = "", floats: bool = false, from: u32 = 0 }
+struct Tab { id: u32, key: str = "", by: str = "", asleep: bool = false, private: bool = false, icon: str = "", icon_of: str = "", noted: str = "", url: str = "", title: str = "", loading: bool = true, back: bool = false, forward: bool = false, failed: str = "", secure: bool = false, muted: bool = false, sound: bool = false, named: str = "", floats: bool = false, from: u32 = 0 }
 struct Settings { model: str = "", effort: str = "", search: str = "google", look: str = "", side: str = "", bar: str = "", noads: Vec<str> = [], base: str = "", way: str = "", service: str = "", more: Map<str, str> = Map.new(), known: Vec<Pick> = [], build: Pick = Pick {}, split: bool = false }
 /// A model of one service. No address means Claude Code. Only services that the person allowed in the window's own sheet are known.
 struct Pick { base: str = "", way: str = "", name: str = "", model: str = "" }
 /// Settings that need nothing but their value.
-const MORE: [str; 14] = ["local", "memory", "unread", "hello", "cookies", "start", "sleep", "float", "accent", "glass", "icon", "savepw", "keys", "never"]
+const MORE: [str; 23] = ["updates", "topics", "popups", "popsites", "grouping", "translate", "tongue", "fillme", "sidewide", "panelwide", "local", "memory", "unread", "hello", "cookies", "start", "sleep", "float", "accent", "glass", "savepw", "keys", "never"]
 /// A file on its way to Downloads.
 struct Load { id: u32, name: str, got: f64 = 0.0, all: f64 = 0.0, done: bool = false, failed: bool = false }
 /// Something that the chat can do with a feature.
@@ -51,6 +51,9 @@ struct Command { feature: u32, name: str, about: str }
 
 struct Tiny {
     data: str
+    /// What the message at hand points at, while its steps are taken.
+    pointed: str = ""
+    slashes: Vec<Slash> = []
     /// The key of what is kept, and what is kept: visits, where pages lie that were read, and a search among them that goes on.
     seal: Vec<u8> = []
     /// The script that gathers what a page says.
@@ -119,7 +122,15 @@ struct Tiny {
     /// What the window was last told about the big lists, and which tab waits for them to be loaded anew.
     shield: str = ""
     working: str = ""
+    /// How many jobs the window knows of.
+    jobs_told: u64 = 0
+    /// Visits that the window is asking about, and the conversation it is for.
+    forgetting: Vec<str> = []
+    forget_for: u32 = 0
     covered: bool = false
+    exts: str = ""
+    /// What it is that lies over the page, such as `changes:general`.
+    over: str = ""
     reload_after: u32 = 0
     blocked: str = "[]"
     /// The window's own glass: its kind, how strong it is, and whether the Mac is dark.
@@ -146,12 +157,18 @@ fn Tiny.open(mut b: Tiny, url: str, front: bool, private: bool = false) needs { 
     say("{\"do\":\"open\",\"private\":$private,\"id\":$id,\"url\":${quoted(url)}}")
     if front || b.active == 0 { b.show_tab(id) }
 }
+/// The newest tab was opened from a link on another one. Which one is told by its lasting key.
+fn Tiny.opened_by(mut b: Tiny, id: u32) { let i = b.at(id) ?? return; let key = b.tabs[i].key.clone(); let last = b.tabs.len() - 1; if b.tabs[last].key != key { b.tabs[last].by = key } }
 fn Tiny.show_tab(mut b: Tiny, id: u32) needs { Web } { b.active = id; b.recent.retain({ r => r != id }); if id != 0 { b.recent.insert(0, id) catch { _ => {} } }; b.wake(id); b.front() }
 /// A tab from the last time gets its page once somebody looks at it.
 fn Tiny.wake(mut b: Tiny, id: u32) needs { Web } { if b.at(id) is .Some(i) && b.tabs[i].asleep { b.tabs[i].asleep = false; b.tabs[i].loading = true; say("{\"do\":\"open\",\"private\":${b.tabs[i].private},\"id\":$id,\"url\":${quoted(b.tabs[i].url)}}") } }
 fn Tiny.go_to(mut b: Tiny, id: u32, url: str) needs { Web } { let i = b.at(id) ?? return; b.tabs[i].failed = ""; b.tabs[i].asleep = false; b.tabs[i].url = url.clone(); say("{\"do\":\"open\",\"private\":${b.tabs[i].private},\"id\":$id,\"url\":${quoted(url)}}"); b.front() }
 /// A page that didn't open leaves its place to the interface, which says why.
 fn Tiny.front(b: Tiny) needs { Web } { let id = if b.at(b.active) is .Some(i) && b.tabs[i].failed == "" { b.active } else { 0 }; say("{\"do\":\"front\",\"id\":$id}") }
+/// A tab that the chat works in is asked about before it goes.
+fn Tiny.leave(mut b: Tiny, id: u32) needs { Web } {
+    if b.jobs.any({ j => j.kind == Kind.Drive && j.view == id }) { if b.at(id) is .Some(i) { say("{\"do\":\"leaving\",\"id\":$id,\"title\":${quoted(b.tabs[i].title)}}") } } else { b.close(id) }
+}
 fn Tiny.close(mut b: Tiny, id: u32) needs { Web } {
     let i = b.at(id) ?? return
     if !b.tabs[i].private { b.closed.push(b.tabs[i].url.clone()) }
@@ -164,11 +181,12 @@ fn Tiny.close(mut b: Tiny, id: u32) needs { Web } {
 /// What the interface shows, told to it when it is different from before.
 fn Tiny.tell_face(mut b: Tiny) needs { Web } {
     if !b.ready { return }
-    let tabs = [("{\"id\":${t.id},\"key\":\"${t.key}\",\"url\":${quoted(t.url)},\"title\":${quoted(t.title)},\"loading\":${t.loading},\"private\":${t.private},\"icon\":${quoted(t.icon)},\"back\":${t.back},\"forward\":${t.forward},\"failed\":${quoted(t.failed)},\"secure\":${t.secure},\"muted\":${t.muted},\"sound\":${t.sound},\"asleep\":${t.asleep},\"floats\":${t.floats},\"named\":${quoted(t.named)}}") for t in b.tabs]
-    let changes = [("{\"id\":${c.id},\"name\":${quoted(c.name)},\"note\":${quoted(if c.site == "" { c.note.clone() } else { "${c.note} (on ${c.site})" })},\"may\":${quoted(c.may())},\"off\":${c.off},\"builtin\":${c.builtin}}") for c in b.changes]
+    let tabs = [("{\"id\":${t.id},\"key\":\"${t.key}\",\"url\":${quoted(t.url)},\"title\":${quoted(t.title)},\"loading\":${t.loading},\"private\":${t.private},\"icon\":${quoted(t.icon)},\"back\":${t.back},\"forward\":${t.forward},\"failed\":${quoted(t.failed)},\"secure\":${t.secure},\"muted\":${t.muted},\"sound\":${t.sound},\"asleep\":${t.asleep},\"floats\":${t.floats},\"named\":${quoted(t.named)},\"by\":\"${t.by}\"}") for t in b.tabs]
+    let said = b.said_places()
+    let changes = [("{\"id\":${c.id},${b.place_of(c, said).told()},\"name\":${quoted(c.name)},\"note\":${quoted(if c.site == "" { c.note.clone() } else { "${c.note} (on ${c.site})" })},\"may\":${quoted(c.may())},\"off\":${c.off},\"builtin\":${c.builtin}}") for c in b.changes]
     let loads = [("{\"id\":${d.id},\"name\":${quoted(d.name)},\"got\":${d.got},\"all\":${d.all},\"done\":${d.done},\"failed\":${d.failed}}") for d in b.loads]
     let s: view Settings = b.settings
-    let now = "{\"active\":${b.active},\"panel\":${b.panel},${b.talk_state()},\"tabs\":[${std.text.join(tabs, ",")}],\"changes\":[${std.text.join(changes, ",")}],\"downloads\":[${std.text.join(loads, ",")}],\"rooms\":[${b.rooms_told()}],\"settings\":{\"model\":${quoted(s.model)},\"effort\":${quoted(s.effort)},\"search\":${quoted(s.search)},\"look\":${quoted(s.look)},\"side\":${quoted(s.side)},\"bar\":${quoted(s.bar)},\"noads\":[${std.text.join([quoted(h) for h in s.noads], ",")}]${s.rest()}}}"
+    let now = "{\"active\":${b.active},\"panel\":${b.panel},${b.talk_state()},\"tabs\":[${std.text.join(tabs, ",")}],\"changes\":[${std.text.join(changes, ",")}],\"downloads\":[${std.text.join(loads, ",")}],\"rooms\":[${b.rooms_told()}],\"slashes\":${slashes_text(b.slashes)},\"does\":[${std.text.join([("{\"f\":${c.feature},\"name\":${quoted(c.name)},\"about\":${quoted(c.about)}}") for c in b.commands if b.room_at(c.feature).is_some()], ",")}],\"settings\":{\"model\":${quoted(s.model)},\"effort\":${quoted(s.effort)},\"search\":${quoted(s.search)},\"look\":${quoted(s.look)},\"side\":${quoted(s.side)},\"bar\":${quoted(s.bar)},\"noads\":[${std.text.join([quoted(h) for h in s.noads], ",")}]${s.rest()}}}"
     if now == b.told { return }
     b.told = now.clone()
     face_js("show($now)")
@@ -180,13 +198,16 @@ fn Tiny.apply_more(b: Tiny, k: str) needs { Web } {
         "local" => say("{\"do\":\"onlyhere\",\"on\":${v == "on"}}")
         "memory" => say("{\"do\":\"remember\",\"on\":${v != "off"}}")
         "float" => say("{\"do\":\"autofloat\",\"on\":${v != "off"}}")
+        "updates" => say("{\"do\":\"updates\",\"on\":${v != "off"}}")
+        "fillme" => say("{\"do\":\"fillme\",\"on\":${v != "off"}}")
+        "popups" | "popsites" => { let n = b.settings.more.get_cloned("popsites") ?? "[]"; say("{\"do\":\"popups\",\"on\":${(b.settings.more.get_cloned("popups") ?? "") != "off"},\"free\":${if (try std.json.Value.parse(n)).is_ok() { n } else { "[]" }}}") }
         "savepw" | "never" => { let n = b.settings.more.get_cloned("never") ?? "[]"; say("{\"do\":\"vault\",\"on\":${(b.settings.more.get_cloned("savepw") ?? "") != "off"},\"never\":${if (try std.json.Value.parse(n)).is_ok() { n } else { "[]" }}}") }
         "keys" => say("{\"do\":\"movekeys\",\"v\":${if v != "" && (try std.json.Value.parse(v)).is_ok() { v } else { "{}" }}}")
-        "icon" => say("{\"do\":\"myicon\",\"v\":${quoted(v)}}")
         _ => {}
     }
 }
 /// Whether the chat may give a setting this value. What concerns keys, services and passwords is left to the person.
+fn in_reach(v: str, least: u64, most: u64) -> bool { let n = std.num.parse_u64(v) ?? 0; n >= least && n <= most }
 fn good_setting(k: str, v: str) -> bool {
     match k {
         "look" => v is "" | "light" | "dark"
@@ -196,7 +217,10 @@ fn good_setting(k: str, v: str) -> bool {
         "bar" => v is "" | "top"
         "start" => v is "" | "empty"
         "float" => v is "" | "off"
-        "icon" => v is "" | "night"
+        "translate" | "grouping" | "popups" => v is "" | "off"
+        "tongue" => v.len() <= 5 && (v == "" || v.len() >= 2 && !v.contains(" "))
+        "sidewide" => v == "" || in_reach(v, 160, 420)
+        "panelwide" => v == "" || in_reach(v, 300, 720)
         "accent" => v == "" || v.len() == 7 && v.starts_with("#")
         "sleep" => v is "" | "never" || (std.num.parse_u64(v) ?? 0) > 0
         "glass" => v == "" || (std.num.parse_u64(v) ?? 101) <= 100
@@ -260,7 +284,7 @@ fn Tiny.dress(mut b: Tiny) needs { Web } {
     b.lines = []
     say("{\"do\":\"nobars\",\"but\":[${std.text.join([("$r") for r in rooms], ",")}]}")
     say("{\"do\":\"leave\",\"stay\":[${std.text.join([("${c.id}") for c in b.changes if !c.off], ",")}]}")
-    for what in ["menus", "beside"] { say("{\"do\":\"$what\",\"v\":[]}") }
+    for what in ["menus", "menuplan", "beside"] { say("{\"do\":\"$what\",\"v\":[]}") }
     say("{\"do\":\"keys\",\"v\":[${std.text.join([quoted(k.combo) for k in b.keys], ",")}]}")
     b.ready = false
     b.told = ""
@@ -282,6 +306,8 @@ fn Tiny.by_itself(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Process, 
             b.held = .Some(q.clone())
             say("{\"do\":\"note\",\"tag\":\"held\",\"title\":\"Ask the chat this?\",\"text\":${quoted("One of your features wants to: ${v[0..v.floor_char_boundary(std.num.min(v.len(), 120))]}")},\"yes\":\"Ask\"}")
         }
+        // Nobody pressed anything, so nobody wants this.
+        "slash" | "unslash" | "docommand" => {}
         _ => b.asked(q)
     }
 }
@@ -291,13 +317,16 @@ fn Tiny.asked(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Process, std.
     let id = number_of(q, "id")
     let v = text_of(q, "v")
     match text_of(q, "do") {
-        "ready" => { b.ready = true; b.told = ""; face_js("__draft(${if b.draft == "" { "null" } else { b.draft }},${if b.draft_pics == "" { "[]" } else { b.draft_pics }})"); if b.fresh_one != 0 { b.tell_face(); face_js("__heard('start',${b.fresh_one})"); b.fresh_one = 0 }; for js in std.mem.take(mut b.later) { face_js(js) } }
+        "ready" => { b.ready = true; say("{\"do\":\"ext\",\"what\":\"tell\"}"); b.told = ""; face_js("__draft(${if b.draft == "" { "null" } else { b.draft }},${if b.draft_pics == "" { "[]" } else { b.draft_pics }})"); if b.fresh_one != 0 { b.tell_face(); face_js("__heard('start',${b.fresh_one})"); b.fresh_one = 0 }; for js in std.mem.take(mut b.later) { face_js(js) }
+            // The interface begins anew when features change, and then nothing lies over the page any more: without this the page would
+            // stay out of reach below it. The settings, where features are switched, open again at the same place.
+            if b.covered { b.covered = false; say("{\"do\":\"cover\",\"on\":false}"); if b.over.starts_with("changes:") { face_js("openChanges(${quoted(b.over[8..b.over.len()])})") } } }
         "api" => b.api(q)
         "switch" => b.switch(id)
         "move" => b.move_tab(id, number_of(q, "before"))
         "beside" => { let l = q.get("v") ?? std.json.Value.Null; for k in 0..l.len() { if l.at_view(k) is .Some(x) { b.wake(number_of(x, "id")) } }; say(q.encode()) }
-        "cover" => { b.covered = is_on(q, "on"); say(q.encode()) }
-        "place" | "face" | "drag" | "fill" | "zoom" | "find" | "print" | "default" | "canceldownload" | "revealdownload" => say(q.encode())
+        "cover" => { b.covered = is_on(q, "on"); b.over = text_of(q, "what"); say(q.encode()) }
+        "place" | "face" | "drag" | "fill" | "zoom" | "find" | "print" | "point" | "default" | "canceldownload" | "revealdownload" => say(q.encode())
         "inspect" => say("{\"do\":\"inspect\",\"id\":${b.active},\"v\":${quoted(v)}}")
         "draft" => { let d = (q.get("v") ?? std.json.Value.Null).encode(); if d.len() < 200_000 { if d != b.draft && b.draft != "" { b.wake_claude() }; b.draft = d } }
         "draftpics" => b.draft_pics = (q.get("v") ?? std.json.Value.Null).encode()
@@ -315,17 +344,18 @@ fn Tiny.asked(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Process, std.
         // Pictures of sites, for the address box.
         "siteicons" => { let rows: Vec<str> = []; for x in list_in(q.get("v") ?? std.json.Value.Null) { let h = x.as_str() ?? ""; let i = b.icons.get_cloned(h) ?? ""; if i != "" && rows.len() < 40 && b.may_know(h) { rows.push("${quoted(h)}:${quoted(i)}") } }; face_js("__siteIcons({${std.text.join(rows, ",")}})") }
         "models" => for s in b.settings.known { say("{\"do\":\"models\",\"way\":${quoted(s.way)},\"base\":${quoted(s.base)}}") }
-        "setup" | "autofloat" | "float" | "passwords" | "csv" | "browsers" | "import" | "forget" | "askkey" | "planstop" | "local" | "costs" | "traces" | "clearsite" | "grab" | "icons" | "popup" | "note" | "consent" | "share" | "copylink" => say(q.encode())
+        "setup" | "autofloat" | "float" | "ext" | "passwords" | "mydetails" | "csv" | "browsers" | "import" | "forget" | "askkey" | "planstop" | "copstop" | "checkupdate" | "update?" | "local" | "costs" | "traces" | "clearsite" | "grab" | "popup" | "note" | "consent" | "share" | "copylink" => say(q.encode())
         // Where the interface has kept a place for a room. It is told nothing else of it.
         "roompane" => if b.room_at(id) is .Some(k) { say("{\"do\":\"pane\",\"key\":\"$id:pane\",${b.changes[k].reach(b.data)},\"d\":${(q.get("d") ?? std.json.Value.Null).encode()}}") }
         "forgetsite" => if v == "all.pages" { b.forget_read("") } else if is_host(v) { b.forget_read(v) }
         "cleardownloads" => b.loads.retain({ d => !d.done && !d.failed })
-        "clearhistory" => { b.icons = Map.new(); b.keep_icons(); b.past = []; b.past_new = true; b.past_at = 0; b.forget_read("") }
+        "clearhistory" => { b.icons = Map.new(); b.keep_icons(); b.past = []; b.past_new = true; b.past_at = 0; b.forget_read(""); let _ = try std.sys.Fs.remove("${b.data}/trouble.txt") }
         "tab" => b.show_tab(id)
-        "close" => b.close(id)
+        "close" => b.leave(id)
         "open" => {
             let key = text_of(q, "key")
             b.open(place_for(v, b.settings.search), !is_on(q, "behind"), is_on(q, "private"))
+            if number_of(q, "by") != 0 { b.opened_by(number_of(q, "by")) }
             // Somebody who opens a tab may name it, so as to find it again.
             if key.len() == 12 && !key.contains("\"") && !key.contains("\\") { let last = b.tabs.len() - 1; b.tabs[last].key = key }
         }
@@ -343,11 +373,16 @@ fn Tiny.asked(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Process, std.
             b.draft_pics = ""
             // The one who decides knows best. A mode is only what the person chose for themself.
             let mode = text_of(q, "mode")
-            b.say_in(b.thread, "${if mode is "ask" | "build" { mode } else { "auto" }}${if is_on(q, "nopage") { "/off" } else { "" }}", v, small, big)
+            let point = (q.get("point") ?? std.json.Value.Null).encode()
+            b.say_in(b.thread, "${if mode is "ask" | "build" { mode } else { "auto" }}${if is_on(q, "nopage") { "/off" } else { "" }}", v, small, big, if point.starts_with("{") && point.len() < 60_000 { point } else { "" })
         }
         "unsay" => b.unsay(id)
+        "steer" => b.steer(id)
         "thread" => { b.thread = id; for i in 0..b.threads.len() { if b.threads[i].id == id { b.threads[i].unread = false } } }
         "newthread" => b.new_thread()
+        "slash" => { let no = b.keep_slash(text_of(q, "was"), text_of(q, "name"), v); face_js("__slashed(${quoted(no)})") }
+        "unslash" => { let _ = b.drop_slash(text_of(q, "name")) }
+        "docommand" => if b.commands.any({ c => c.feature == id && c.name == v }) { b.call_back("command", id, v, "null") }
         "dropthread" => b.drop_thread(id)
         "glass" => { b.glass_clear = text_of(q, "style") == "clear"; b.frost = if q.get_view("frost") is .Some(x) { std.num.max(0.0, std.num.min(1.0, (x.as_f64() ?? 0.0).to_f32())) } else { 0.0 }; b.glass_much = if q.get_view("v") is .Some(x) { std.num.max(0.01, std.num.min(1.0, (x.as_f64() ?? 1.0).to_f32())) } else { 1.0 }; b.glazed = false }
         _ => {}
@@ -360,7 +395,7 @@ fn Tiny.key(mut b: Tiny, k: str) needs { Web, std.sys.Process, std.sys.Random, s
         "t" | "find" | "l" | "esc" | "," | "s" | "help" | "hello" => face_js("key('$k')")
         "N" => face_js("key('N')")
         // What lies over the page goes first: settings, the address box, a list.
-        "w" => if b.covered { face_js("lift('')") } else { b.close(b.active) }
+        "w" => if b.covered { face_js("lift('')") } else { b.leave(b.active) }
         "e" => { b.toggle_panel(); if b.panel { b.wake_claude() } }
         "E" => { b.new_thread(); b.wake_claude(); if !b.panel { b.toggle_panel() } else { b.tell_face(); face_js("key('e')") } }
         "hard" => say("{\"do\":\"hard\",\"id\":${b.active}}")
@@ -378,9 +413,10 @@ fn Tiny.key(mut b: Tiny, k: str) needs { Web, std.sys.Process, std.sys.Random, s
             b.show_tab(order[at])
             b.recent = order
         }
-        "after" => if b.at(b.active) is .Some(i) { b.show_tab(b.tabs[(i + 1) % b.tabs.len()].id) }
-        "before" => if b.at(b.active) is .Some(i) { b.show_tab(b.tabs[(i + b.tabs.len() - 1) % b.tabs.len()].id) }
-        _ => { let n = std.num.parse_u64(k) ?? 0; if n > 0 && !b.tabs.is_empty() { b.show_tab(b.tabs[if n == 9 { b.tabs.len() - 1 } else { std.num.min(n, b.tabs.len()) - 1 }].id) } }
+        // In the order that is seen: pins, groups and layouts of one's own are only known to the interface.
+        "down" | "after" => face_js("stepTab(1)")
+        "up" | "before" => face_js("stepTab(-1)")
+        _ => { let n = std.num.parse_u64(k) ?? 0; if n > 0 { face_js("nthTab($n)") } }
     }
 }
 
@@ -394,9 +430,9 @@ fn Tiny.hear(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Process, std.s
         "began" => if id >= TRY { b.prove((id - TRY) / 2, id) } else { if b.at(id) is .Some(i) { b.tabs[i].failed = "" } }
         "failed" => if b.at(id) is .Some(i) { b.tabs[i].failed = text_of(e, "v"); b.tabs[i].loading = false; b.front() }
         "open" => b.open(text_of(e, "v"), true)
-        "behind" => { let own = b.at(number_of(e, "from")) is .Some(i) && b.tabs[i].private; b.open(text_of(e, "v"), false, own) }
+        "behind" => { let own = b.at(number_of(e, "from")) is .Some(i) && b.tabs[i].private; b.open(text_of(e, "v"), is_on(e, "front"), own); b.opened_by(number_of(e, "from")) }
         // A window that a page opened. It is there already, and stays connected with that page.
-        "adopt" => { let from = number_of(e, "from"); let own = b.at(from) is .Some(i) && b.tabs[i].private; b.tabs.push(Tab { id, key: new_key(), url: text_of(e, "url"), private: own, from }); b.show_tab(id) }
+        "adopt" => { let from = number_of(e, "from"); let own = b.at(from) is .Some(i) && b.tabs[i].private; b.tabs.push(Tab { id, key: new_key(), url: text_of(e, "url"), private: own, from }); if is_on(e, "link") { b.opened_by(from) }; if !is_on(e, "behind") { b.show_tab(id) } }
         "shut" => if b.at(id) is .Some(i) && b.tabs[i].from != 0 { let from = b.tabs[i].from; let was = b.active == id; b.close(id); if was && b.at(from).is_some() { b.show_tab(from) } }
         // Its address was only a file, which is in the list of downloads now.
         "onlyfile" => if b.at(id) is .Some(i) && b.tabs[i].title == "" { b.close(id); let _ = b.closed.pop() ?? "" }
@@ -406,6 +442,13 @@ fn Tiny.hear(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Process, std.s
         "icon" => { let h = text_of(e, "host"); if b.tabs.any({ t => !t.private && host_of(t.url) == h }) { b.icons.insert(h.clone(), text_of(e, "v")); b.keep_icons() } else { b.icons.insert("~$h", text_of(e, "v")) }; for i in 0..b.tabs.len() { if host_of(b.tabs[i].url) == h { b.tabs[i].icon = text_of(e, "v") } } }
         "key" => b.key(text_of(e, "v"))
         "allowed" => if text_of(e, "tag").starts_with("past:") { let t = text_of(e, "tag"); b.past_allowed((std.num.parse_u64(t[5..t.len()]) ?? 0).to_u32(), text_of(e, "v") == "yes") } else if text_of(e, "tag").starts_with("step:") { let t = text_of(e, "tag"); b.step_allowed((std.num.parse_u64(t[5..t.len()]) ?? 0).to_u32(), text_of(e, "v") == "yes") } else if text_of(e, "tag").starts_with("install:") { let t = text_of(e, "tag"); b.install(t[8..t.len()].clone(), text_of(e, "v") == "yes") } else { b.allowed((std.num.parse_u64(text_of(e, "tag")) ?? 0).to_u32(), text_of(e, "v") == "yes") }
+        "details" => { let _ = keep_sealed(b.data, b.seal, "details", text_of(e, "v")) }
+        // Names of the extensions that are there, for the chat.
+        "exts" => { b.exts = text_of(e, "v") }
+        "extclose" => b.leave(id)
+        "forget" => b.forget_visits(is_on(e, "on"))
+        // The person said yes to it.
+        "leave" => { for k in [j.id for j in b.jobs if j.kind == Kind.Drive && j.view == id] { b.end_job(k, "That tab was closed, so I stopped.") }; b.close(id) }
         "dark" => { b.dark = is_on(e, "on"); b.glazed = false }
         "answer" => {
             let tag = text_of(e, "tag").split(":")
@@ -418,11 +461,11 @@ fn Tiny.hear(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Process, std.s
                 "controls" => b.think_with(n, if is_on(e, "bad") { "" } else { text_of(e, "v") })
                 "seen" => if is_on(e, "bad") { b.look_again(n, "", 800) } else { b.seen(n, text_of(e, "v")) }
                 "listed" => b.listed(n, if is_on(e, "bad") { "" } else { text_of(e, "v") })
-                "done1" => b.done_one(n, if is_on(e, "bad") { "the page stopped it" } else { text_of(e, "v") })
+                "done1" => b.done_one(n, if is_on(e, "bad") { "" } else { text_of(e, "v") }, is_on(e, "bad"))
                 "judged" => b.judged(n, if is_on(e, "bad") { "" } else { text_of(e, "v") })
                 "live" => b.checked(n, is_on(e, "bad"), text_of(e, "v"))
                 "sketch" => b.build_with(n, if is_on(e, "bad") { "" } else { text_of(e, "v") })
-                "test" => b.tested(n, is_on(e, "bad"), text_of(e, "v"))
+                "test" => b.proved(n, if tag.len() > 2 { (std.num.parse_u64(tag[2]) ?? 0).to_u32() } else { 0 }, is_on(e, "bad"), text_of(e, "v"))
                 "debug" => b.said.push(text_of(e, "v"))
                 _ => {}
             }
@@ -437,7 +480,7 @@ fn Tiny.hear(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Process, std.s
         "room" => b.from_room(e)
         "applet" => if (try std.json.Value.parse(text_of(e, "v"))) is .Ok(v) { face_js("__heard('applet',${quoted(text_of(e, "key"))},${v.encode()})") }
         "lacks" => { let f = (std.num.parse_u64(text_of(e, "f")) ?? 0).to_u32(); if !b.jobs.any({ j => j.draft.id == f }) && b.changes.find_index({ c => c.id == f }) is .Some(k) { b.tell_in(b.thread, "“${b.changes[k].name}” needs a library that can’t be fetched now. It tries again the next time you open it.") } }
-        "fetched" => b.reply((std.num.parse_u64(text_of(e, "tag")) ?? 0).to_u32(), true, "{\"status\":${number_of(e, "status")},\"text\":${quoted(text_of(e, "v"))}}")
+        "fetched" => if text_of(e, "tag").starts_with("link:") { b.link_read((std.num.parse_u64(text_of(e, "tag").split(":")[1]) ?? 0).to_u32(), number_of(e, "status"), text_of(e, "v")) } else { b.reply((std.num.parse_u64(text_of(e, "tag")) ?? 0).to_u32(), true, "{\"status\":${number_of(e, "status")},\"text\":${quoted(text_of(e, "v"))}}") }
         "saved" => { let ok = text_of(e, "v") != ""; b.reply((std.num.parse_u64(text_of(e, "tag")) ?? 0).to_u32(), ok, quoted(if ok { text_of(e, "v") } else { "It couldn’t be saved." })) }
         "bar" => { let key = text_of(e, "key").split(":"); if key.len() > 1 { let (f, k) = feature_and(text_of(e, "key")); b.call_back("bar", f, k, "${number_of(e, "n")}") } }
         // Somebody pressed Show on the note about a question that waits in a conversation.
@@ -487,7 +530,7 @@ pub fn main() -> u8 {
         let gather = std.sys.Fs.read_text("${std.path.parent(here) ?? "."}/gather.js") ?? "return JSON.stringify({title:document.title,text:document.body.innerText.slice(0,40000)})"
         let seal = find_key(data)
         let past = past_from(read_sealed(data, seal, "history", "history.jsonl"))
-        let b = Tiny { html, home: home.clone(), claude: find_claude(), changes: with_builtins(shipped, data, read_changes(data)), settings: read_settings(data), threads: read_threads(read_sealed(data, seal, "conversations", "conversations.json")), site_looks: read_looks(data), icons: read_icons(read_sealed(data, seal, "icons", "icons.json"), past), past, gather, seal: seal.clone(), data }
+        let b = Tiny { html, home: home.clone(), claude: find_claude(), changes: with_builtins(shipped, data, read_changes(data)), settings: read_settings(data), threads: read_threads(read_sealed(data, seal, "conversations", "conversations.json")), site_looks: read_looks(data), slashes: read_slashes(read_sealed(data, seal, "slashes", "")), icons: read_icons(read_sealed(data, seal, "icons", "icons.json"), past), past, gather, seal: seal.clone(), data }
         b.count_on()
         // Somebody who opens it for the first time sees the chat, as that is what it is about.
         if !(std.sys.Fs.exists("${b.data}/conversations.json") ?? false) && !(std.sys.Fs.exists("${b.data}/changes") ?? false) && std.sys.Env.var("TINY_TEST").is_none() { b.panel = true }
@@ -519,6 +562,9 @@ fn run(mut b: Tiny, wanted: Vec<str>, debug: bool) -> u8 needs { ui.WindowHost, 
             begun = true
             say("{\"do\":\"look\",\"v\":${quoted(b.settings.look)}}")
             for k in MORE { b.apply_more(k) }
+            say("{\"do\":\"extdir\",\"v\":${quoted(b.data)}}")
+            // The person's name, phone and address, for the window alone. The interface isn't told.
+            say("{\"do\":\"details\",\"v\":${quoted(read_sealed(b.data, b.seal, "details", ""))}}")
             b.dress()
             if wanted.is_empty() && (b.settings.more.get_cloned("start") ?? "") != "empty" { b.bring_back() }
             for a in wanted { b.open(place_for(a), true) }
@@ -570,7 +616,7 @@ fn with_builtins(from: str, data: str, own: Vec<Change>) -> Vec<Change> needs { 
         if read_change("$from/$id", id) is .Ok(c) {
             c.builtin = true
             c.token = new_token()
-            c.kept = std.sys.Fs.read_text("$data/builtin-$id.json") ?? "{}"
+            c.kept = read_memory("$data/builtin-$id")
             for i in 0..off.len() { if off.at_view(i) is .Some(x) && (x.as_f64() ?? 0.0).to_u32() == id { c.off = true } }
             out.push(c)
         }

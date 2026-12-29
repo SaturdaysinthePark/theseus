@@ -16,6 +16,6 @@ export function open(args = [], { data, env = {}, hello = false } = {}) {
     // How solid the window is at a point, 0 to 255.
     solid: async (x, y) => { out = ''; line({ do: 'solid', x, y }); return read(/^answer ([^\n]*)$/m); },
     until: async (f, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end && !gone;) { const s = await w.state(); if (f(s)) return s; await sleep(80); } return null; }, say: text => line({ do: 'js', id: 1, v: `send(${JSON.stringify(text)})` }),
-    close: async (keep = false) => { if (!gone) app.stdin.end(); for (let i = 0; i < 40 && !gone; i++) await sleep(50); if (!gone) app.kill(); if (own && !keep) rmSync(data, { recursive: true, force: true }); } };
+    gone: () => gone, close: async (keep = false) => { if (!gone) app.stdin.end(); for (let i = 0; i < 40 && !gone; i++) await sleep(50); if (!gone) app.kill(); if (own && !keep) rmSync(data, { recursive: true, force: true }); } };
   return w;
 }

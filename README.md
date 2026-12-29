@@ -1,4 +1,4 @@
-<img src="docs/icon.png" width="96" alt="The Theseus icon: a half-built rocket on blueprint paper">
+<img src="docs/icon.png" width="96" alt="The Theseus icon: a spiral of clay">
 
 # Theseus
 
@@ -12,21 +12,20 @@ A tiny Mac browser that you change by asking. Tell the chat what you want, such 
 
 - **Builds features when you ask.** Each one is tested out of sight first, asks your permission for what it needs, and can be switched off or removed in Settings.
 - **Keeps small apps apart.** A widget, timer or list that it builds gets a room of its own: it can't see your tabs, chats or other features, and reaches only the sites you allow.
+- **Answers right where you click.** Right-click a picture, marked words, a link or any part of a page to ask about it, search for it or hide it.
 - **Answers about the page you're on**, however long it is, compares your open tabs in a table, and can find things in pages you read before. Press ⌘T, type, and ⌘Return asks the chat.
 - **Uses pages for you.** It can click, type and work through long lists, even in the background. It checks with you before anything that looks like sending, buying or deleting.
 - **Remembers what you read.** ⌘T and the history find pages by the words in them. All of that stays on your Mac, encrypted, and leaves out private tabs, sign-in pages and banks it recognises.
+- **Has commands.** Type `/` in the chat to see them all, and make your own.
+- **Runs browser extensions** from the Chrome Web Store and Firefox Add-ons, on macOS 15.4 or later. Not every extension works.
 - **Comes with what a browser needs:** tabs down the side, split view, reading mode, ad and tracker blocking with a view of who was stopped, saved passwords in your Mac's Keychain with a check for reused ones, tabs that sleep or sort themselves by topic, floating video, developer tools, and import from Arc, Chrome, Dia, Brave and Edge. You can change these by asking too.
 - **Stays small.** It takes about 3.4 MB (the ad-block lists it fetches need more), because pages are shown by WebKit, which is already part of macOS. The app itself is written in [Blood](https://github.com/anomalyco/blood), with a little Objective-C to reach WebKit.
 
-## Opening it the first time
+## Installing it
 
-This early version isn't signed with an Apple developer account, so macOS stops it the first time.
+Unzip the download, move **Theseus** to your Applications folder and open it. It's signed with an Apple Developer ID and was checked by Apple.
 
-1. Unzip the download and move **Theseus** to your Applications folder.
-2. Open it. macOS says it can't check the app. Choose **Done**.
-3. Go to **System Settings → Privacy & Security**, scroll down, and choose **Open Anyway** next to Theseus.
-
-Only do this if you downloaded it from this page. Each release lists a checksum that you can compare.
+From 0.2.2 on it can update itself: **Theseus → Check for Updates…**, or once a day by itself, which you can switch off in Settings. It always asks before it installs anything. If you have an older version, download this one once by hand.
 
 ## The chat needs a model
 
@@ -34,6 +33,7 @@ The first start helps you to connect one, and **Settings → Models** has them a
 
 - [Claude Code](https://claude.com/claude-code), if it's installed and signed in on your Mac
 - your ChatGPT plan, through OpenAI's sign-in for open source apps (new, and little tested so far)
+- GitHub Copilot, which also has a free plan with a monthly limit. Theseus gets GitHub's own program for it, about 175 MB, when you choose it. It suits small and middling features; how well they turn out varies more than with Claude
 - an API key for Claude, OpenAI, Gemini or OpenRouter
 - a model on your own Mac, through Ollama or LM Studio
 
@@ -43,7 +43,7 @@ Without one, Theseus still works as a normal browser. What you ask, the page it'
 
 ## Please know
 
-This is an early version (0.1.3), and nobody outside the project has reviewed its security. **Don't use it for banking or other sensitive accounts yet.** Only add features that you asked for yourself. Small apps are kept apart, but features that change the browser itself share one space, and can see things like the names of your open tabs. It has no automatic updates, Chrome extensions or passkeys.
+This is an early version (0.2.2), and nobody outside the project has reviewed its security. **Don't use it for banking or other sensitive accounts yet.** Only add features that you asked for yourself. Small apps are kept apart, but features that change the browser itself share one space, and can see things like the names of your open tabs. It has no passkeys.
 
 ## Building it yourself
 
@@ -54,10 +54,10 @@ mkdir -p out && blood build tiny.main --opt z --lto full -o out/tiny
 tiny/app.sh Theseus io.github.saturdaysinthepark.theseus
 ```
 
-The tests drive the real app, and need Node 22 or later:
+The tests drive the real app without showing it, and need Node 22 or later:
 
 ```bash
-for t in test features basics more web attack room rooms kept reading many reach plan hello three; do node tiny/$t.mjs; done
+tiny/all.sh
 ```
 
 `node tiny/evals.mjs` checks how well the chat understands people, with a real model. It uses a little of your plan.

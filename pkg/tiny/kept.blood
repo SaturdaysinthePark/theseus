@@ -79,6 +79,80 @@ fn Tiny.keep_past(mut b: Tiny, now: u64) needs { std.sys.Fs, std.sys.Random } {
     let _ = keep_sealed(b.data, b.seal, "history", all)
 }
 
+/// An address without what doesn't tell pages apart: how it is fetched, the www, the part after #, a slash at the end.
+fn bare_address(u: str) -> str {
+    let s = std.text.lower(u.trim()).split("#")[0].clone()
+    for lead in ["https://", "http://", "www."] { if s.starts_with(lead) { s = s[lead.len()..s.len()].clone() } }
+    if s.ends_with("/") { s = s[0..s.len() - 1].clone() }
+    s
+}
+/// Whether a visit is one that is meant: a page by its address, a whole site by its host, or anything with all these words.
+fn is_meant(line: str, v: str, since: f64) -> bool {
+    let p = std.json.Value.parse(line) ?? return false
+    if since > 0.0 && float_of(p, "at") < since { return false }
+    let want = std.text.lower(v.trim())
+    if want == "" { return since > 0.0 }
+    if want == "everything" { return true }
+    let url = bare_address(text_of(p, "url"))
+    let own = bare_address(want)
+    if !want.contains(" ") && own.contains(".") {
+        if !own.contains("/") && !own.contains("?") { let h = url.split("/")[0].split("?")[0].clone(); return h == own || h.ends_with(".$own") }
+        // The same page is also meant when it was visited without what stands behind the ?.
+        return url == own || own.contains("?") && url == bare_address(own.split("?")[0])
+    }
+    let all = "$url ${std.text.lower(text_of(p, "title"))}"
+    [w.clone() for w in want.split(" ") if w != ""].all({ w => all.contains(w) })
+}
+/// Asks whether visits should go for good. The window asks, not the interface.
+fn Tiny.ask_forget(mut b: Tiny, v: str, hours: f64) -> str needs { Web, std.sys.Clock } {
+    let since = if hours > 0.0 { (std.sys.Clock.wall().ns / 1_000_000).to_f64() - hours * 3_600_000.0 } else { 0.0 }
+    if v.trim() == "" && since == 0.0 { return "Which page should go from your history?" }
+    let lines = [l.clone() for l in b.past if is_meant(l, v, since)]
+    if lines.is_empty() { return "That isn’t in your history, so there was nothing to remove." }
+    let pages: Vec<str> = []
+    for l in lines { let u = text_of(std.json.Value.parse(l) ?? std.json.Value.Null, "url"); if !pages.contains(u) { pages.push(u) }; if pages.len() > 400 { break } }
+    let n = pages.len()
+    let shown = std.text.join([("${pages[i][0..pages[i].floor_char_boundary(std.num.min(pages[i].len(), 90))]}") for i in 0..std.num.min(n, 4)], "\n")
+    let open = b.tabs.any({ t => !t.private && pages.contains(t.url) })
+    b.forgetting = lines
+    b.forget_for = b.thread
+    say("{\"do\":\"forgetting\",\"title\":${quoted(if n == 1 { "Remove this page from your history?" } else if n > 400 { "Remove more than 400 pages from your history?" } else { "Remove $n pages from your history?" })},\"v\":${quoted("$shown${if n > 4 { "\nand more" } else { "" }}\n\nWhat Theseus remembers of ${if n == 1 { "what it said" } else { "what they said" }} goes too. This can’t be undone.${if open { if n == 1 { " It’s still open in a tab, and is noted again if it loads there." } else { " One that is still open in a tab is noted again if it loads there." } } else { "" }}")}}")
+    ""
+}
+fn Tiny.forget_visits(mut b: Tiny, yes: bool) needs { std.sys.Fs, std.sys.Random } {
+    let lines = std.mem.take(mut b.forgetting)
+    if lines.is_empty() { return }
+    if !yes { return b.tell_in(b.forget_for, "I left your history as it is.") }
+    b.drop_visits(lines)
+    b.tell_in(b.forget_for, "It’s gone from your history.")
+}
+fn Tiny.drop_visits(mut b: Tiny, lines: Vec<str>) needs { std.sys.Fs, std.sys.Random } {
+    let gone: Map<str, bool> = Map.new()
+    let urls: Map<str, bool> = Map.new()
+    for l in lines { gone.insert(l.clone(), true); urls.insert(text_of(std.json.Value.parse(l) ?? std.json.Value.Null, "url"), true) }
+    b.past.retain({ l => !gone.contains(l) })
+    b.past_new = true
+    b.past_at = 0
+    // What was visited at another time as well stays known.
+    let still: Map<str, bool> = Map.new()
+    let hosts: Map<str, bool> = Map.new()
+    for l in b.past { let u = text_of(std.json.Value.parse(l) ?? std.json.Value.Null, "url"); hosts.insert(host_of(u), true); if urls.contains(u) { still.insert(u, true) } }
+    let ids: Vec<u64> = []
+    for l in lines {
+        let u = text_of(std.json.Value.parse(l) ?? std.json.Value.Null, "url")
+        if still.contains(u) { continue }
+        let id = hash_of(b.seal, u)
+        if !ids.contains(id) { ids.push(id) }
+        b.closed.retain({ c => c != u })
+        if !hosts.contains(host_of(u)) { let _ = b.icons.remove(host_of(u)) }
+    }
+    b.keep_icons()
+    b.open_read()
+    let had = b.read.len()
+    b.read.retain({ r => !ids.contains(r.url) })
+    if b.read.len() != had { b.tidy_read(MOST_KEPT) }
+}
+
 // ---- What pages said.
 fn hash_of(key: Vec<u8>, url: str) -> u64 { let h = std.crypto.blake2b_keyed(key, std.bytes.of_str(url.split("#")[0]), 8) ?? return 0; std.bytes.load_u64_le(h, 0) }
 /// Pages whose words are never kept, whatever is chosen: money, sign-ins, a patient's own records, and what isn't on the public web.
@@ -275,6 +349,8 @@ fn Tiny.asked_privately(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs,
             let icons = [("${quoted(h)}:${quoted(b.icons.get_cloned(h) ?? "")}") for h in hosts]
             privately("told(${quoted(tag)},$rows,{${std.text.join(icons, ",")}})")
         }
+        // The × of a row in the history, which only a real click can press.
+        "forgetone" => { let lines = [l.clone() for l in b.past if text_of(std.json.Value.parse(l) ?? std.json.Value.Null, "url") == v]; b.drop_visits(if lines.is_empty() { ["{\"url\":${quoted(v)}}"] } else { lines }) }
         "open" => if v.starts_with("http") { b.open(v, !is_on(q, "behind")) }
         "go" => if v.starts_with("http") { if b.at(b.active) is .Some(_) { b.go_to(b.active, v) } else { b.open(v, true) } }
         _ => {}
@@ -348,4 +424,11 @@ test "five thousand pages are searched in no time" {
         assert c.read.len() == 4999
         let _ = try std.sys.Fs.remove_tree(dir)
     }
+}
+
+test "what is meant in the history" {
+    let l = "{\"url\":\"https://www.example.com/a/b?x=1\",\"title\":\"Blue Lamp\",\"at\":5000}"
+    assert is_meant(l, "https://example.com/a/b?x=1", 0.0) && is_meant(l, "example.com", 0.0) && is_meant(l, "blue lamp", 0.0) && is_meant(l, "", 4000.0)
+    assert !is_meant(l, "https://example.com/a", 0.0) && !is_meant(l, "https://example.com/a/b?x=2", 0.0) && !is_meant(l, "ample.com", 0.0) && !is_meant(l, "red lamp", 0.0) && !is_meant(l, "", 6000.0) && !is_meant(l, "", 0.0)
+    assert is_meant("{\"url\":\"https://example.com/a/\",\"title\":\"\"}", "http://example.com/a?from=mail", 0.0)
 }
