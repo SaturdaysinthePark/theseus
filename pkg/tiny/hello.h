@@ -32,6 +32,8 @@ static void signCode(void) { if (!toSign) return; NSAlert *a = [NSAlert new]; a.
 static BOOL helloDo(NSString *what, NSDictionary *d) {
     if ([what isEqual:@"setup"]) { NSString *v = words(d[@"v"]); if ([v isEqual:@"install"]) fetchClaude(); else if ([v isEqual:@"signin"]) signIn(); else if ([v isEqual:@"code"]) signCode(); else if ([v isEqual:@"stop"]) [signing terminate]; else { lookSetup(); if (!trying() || getenv("TINY_LOCAL")) for (NSString *b in @[@"http://localhost:11434/v1", @"http://localhost:1234/v1"]) listModels(b, YES); } }
     else if (trying() && [what isEqual:@"sheet?"]) { NSMutableArray *a = [NSMutableArray new], *q = [NSMutableArray arrayWithObject:window.attachedSheet.contentView ?: [NSView new]]; while (q.count) { NSView *x = q[0]; [q removeObjectAtIndex:0]; if ([x isKindOfClass:NSTextField.class]) [a addObject:((NSTextField *)x).stringValue]; [q addObjectsFromArray:x.subviews]; } tell(@{ @"k": @"answer", @"tag": @"debug", @"v": window.attachedSheet ? [[a componentsJoinedByString:@" | "] stringByReplacingOccurrencesOfString:@"\n" withString:@" "] : @"none" }); }
+    else if (trying() && [what isEqual:@"sheet.png"]) { NSView *x = window.attachedSheet.contentView; if (x) { NSBitmapImageRep *b = [x bitmapImageRepForCachingDisplayInRect:x.bounds]; [x cacheDisplayInRect:x.bounds toBitmapImageRep:b]; [[b representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:words(d[@"v"]) atomically:YES]; } }
+    else if (trying() && [what isEqual:@"sheetnews"]) updNews_();
     else if (trying() && [what isEqual:@"sheet!"]) { if (window.attachedSheet) [window endSheet:window.attachedSheet returnCode:[d[@"v"] boolValue] ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn]; }
     else return NO; return YES;
 }

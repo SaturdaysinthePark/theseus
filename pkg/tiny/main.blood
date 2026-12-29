@@ -500,7 +500,8 @@ fn Tiny.hear(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Process, std.s
         "never" => { let all = std.json.Value.parse(b.settings.more.get_cloned("never") ?? "[]") ?? std.json.Value.Null; let list = [quoted(x.as_str() ?? "") for x in list_in(all)]; list.push(quoted(text_of(e, "v"))); b.settings.more.insert("never", "[${std.text.join(list, ",")}]"); b.keep_settings(); b.apply_more("never") }
         "imported" => {
             let past = list_in(e.get("past") ?? std.json.Value.Null)
-            if !past.is_empty() { let all = [h.encode() for h in past]; for l in b.past { all.push(l.clone()) }; b.past = all; b.past_new = true }
+            // Brought over once more, only what isn't there yet comes along.
+            if !past.is_empty() { let had: Map<str, bool> = Map.new(); for l in b.past { had.insert(l.clone(), true) }; let all: Vec<str> = []; for h in past { let l = h.encode(); if !had.contains(l) { all.push(l) } }; for l in b.past { all.push(l.clone()) }; b.past = all; b.past_new = true }
             face_js("__imported(${quoted(text_of(e, "from"))},${(e.get("pins") ?? std.json.Value.Null).encode()},${(e.get("marks") ?? std.json.Value.Null).encode()},${past.len()})")
         }
         "popped" => if text_of(e, "tag") == "held" { let q = std.mem.take(mut b.held) ?? return; b.asked(q) } else { b.reply((std.num.parse_u64(text_of(e, "tag")) ?? 0).to_u32(), true, quoted(text_of(e, "v"))) }
