@@ -43,7 +43,7 @@ struct Settings { model: str = "", effort: str = "", search: str = "google", loo
 /// A model of one service. No address means Claude Code. Only services that the person allowed in the window's own sheet are known.
 struct Pick { base: str = "", way: str = "", name: str = "", model: str = "" }
 /// Settings that need nothing but their value.
-const MORE: [str; 23] = ["updates", "topics", "popups", "popsites", "grouping", "translate", "tongue", "fillme", "sidewide", "panelwide", "local", "memory", "unread", "hello", "cookies", "start", "sleep", "float", "accent", "glass", "savepw", "keys", "never"]
+const MORE: [str; 24] = ["updates", "previews", "topics", "popups", "popsites", "grouping", "translate", "tongue", "fillme", "sidewide", "panelwide", "local", "memory", "unread", "hello", "cookies", "start", "sleep", "float", "accent", "glass", "savepw", "keys", "never"]
 /// A file on its way to Downloads.
 struct Load { id: u32, name: str, got: f64 = 0.0, all: f64 = 0.0, done: bool = false, failed: bool = false }
 /// Something that the chat can do with a feature.
@@ -53,6 +53,8 @@ struct Tiny {
     data: str
     /// What the message at hand points at, while its steps are taken.
     pointed: str = ""
+    /// The tabs that are shown beside the one in front.
+    stack: Vec<u32> = []
     slashes: Vec<Slash> = []
     /// The key of what is kept, and what is kept: visits, where pages lie that were read, and a search among them that goes on.
     seal: Vec<u8> = []
@@ -183,7 +185,7 @@ fn Tiny.tell_face(mut b: Tiny) needs { Web } {
     if !b.ready { return }
     let tabs = [("{\"id\":${t.id},\"key\":\"${t.key}\",\"url\":${quoted(t.url)},\"title\":${quoted(t.title)},\"loading\":${t.loading},\"private\":${t.private},\"icon\":${quoted(t.icon)},\"back\":${t.back},\"forward\":${t.forward},\"failed\":${quoted(t.failed)},\"secure\":${t.secure},\"muted\":${t.muted},\"sound\":${t.sound},\"asleep\":${t.asleep},\"floats\":${t.floats},\"named\":${quoted(t.named)},\"by\":\"${t.by}\"}") for t in b.tabs]
     let said = b.said_places()
-    let changes = [("{\"id\":${c.id},${b.place_of(c, said).told()},\"name\":${quoted(c.name)},\"note\":${quoted(if c.site == "" { c.note.clone() } else { "${c.note} (on ${c.site})" })},\"may\":${quoted(c.may())},\"off\":${c.off},\"builtin\":${c.builtin}}") for c in b.changes]
+    let changes = [("{\"id\":${c.id},\"site\":${quoted(c.site)},${b.place_of(c, said).told()},\"name\":${quoted(c.name)},\"note\":${quoted(if c.site == "" { c.note.clone() } else { "${c.note} (on ${c.site})" })},\"may\":${quoted(c.may())},\"off\":${c.off},\"builtin\":${c.builtin}}") for c in b.changes]
     let loads = [("{\"id\":${d.id},\"name\":${quoted(d.name)},\"got\":${d.got},\"all\":${d.all},\"done\":${d.done},\"failed\":${d.failed}}") for d in b.loads]
     let s: view Settings = b.settings
     let now = "{\"active\":${b.active},\"panel\":${b.panel},${b.talk_state()},\"tabs\":[${std.text.join(tabs, ",")}],\"changes\":[${std.text.join(changes, ",")}],\"downloads\":[${std.text.join(loads, ",")}],\"rooms\":[${b.rooms_told()}],\"slashes\":${slashes_text(b.slashes)},\"does\":[${std.text.join([("{\"f\":${c.feature},\"name\":${quoted(c.name)},\"about\":${quoted(c.about)}}") for c in b.commands if b.room_at(c.feature).is_some()], ",")}],\"settings\":{\"model\":${quoted(s.model)},\"effort\":${quoted(s.effort)},\"search\":${quoted(s.search)},\"look\":${quoted(s.look)},\"side\":${quoted(s.side)},\"bar\":${quoted(s.bar)},\"noads\":[${std.text.join([quoted(h) for h in s.noads], ",")}]${s.rest()}}}"
@@ -198,6 +200,7 @@ fn Tiny.apply_more(b: Tiny, k: str) needs { Web } {
         "local" => say("{\"do\":\"onlyhere\",\"on\":${v == "on"}}")
         "memory" => say("{\"do\":\"remember\",\"on\":${v != "off"}}")
         "float" => say("{\"do\":\"autofloat\",\"on\":${v != "off"}}")
+        "previews" => say("{\"do\":\"previews\",\"on\":${v == "on"}}")
         "updates" => say("{\"do\":\"updates\",\"on\":${v != "off"}}")
         "fillme" => say("{\"do\":\"fillme\",\"on\":${v != "off"}}")
         "popups" | "popsites" => { let n = b.settings.more.get_cloned("popsites") ?? "[]"; say("{\"do\":\"popups\",\"on\":${(b.settings.more.get_cloned("popups") ?? "") != "off"},\"free\":${if (try std.json.Value.parse(n)).is_ok() { n } else { "[]" }}}") }
@@ -324,7 +327,7 @@ fn Tiny.asked(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Process, std.
         "api" => b.api(q)
         "switch" => b.switch(id)
         "move" => b.move_tab(id, number_of(q, "before"))
-        "beside" => { let l = q.get("v") ?? std.json.Value.Null; for k in 0..l.len() { if l.at_view(k) is .Some(x) { b.wake(number_of(x, "id")) } }; say(q.encode()) }
+        "beside" => { let l = q.get("v") ?? std.json.Value.Null; b.stack = []; for k in 0..l.len() { if l.at_view(k) is .Some(x) { let n = number_of(x, "id"); if b.at(n).is_some() { b.stack.push(n) } } }; for k in 0..l.len() { if l.at_view(k) is .Some(x) { b.wake(number_of(x, "id")) } }; say(q.encode()) }
         "cover" => { b.covered = is_on(q, "on"); b.over = text_of(q, "what"); say(q.encode()) }
         "place" | "face" | "drag" | "fill" | "zoom" | "find" | "print" | "point" | "default" | "canceldownload" | "revealdownload" => say(q.encode())
         "inspect" => say("{\"do\":\"inspect\",\"id\":${b.active},\"v\":${quoted(v)}}")
@@ -360,7 +363,7 @@ fn Tiny.asked(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Process, std.
             if key.len() == 12 && !key.contains("\"") && !key.contains("\\") { let last = b.tabs.len() - 1; b.tabs[last].key = key }
         }
         "go" => if b.at(b.active) is .Some(_) { b.go_to(b.active, place_for(v, b.settings.search)) } else { b.open(place_for(v, b.settings.search), true) }
-        "back" | "forward" | "reload" => { if b.at(b.active) is .Some(i) { b.tabs[i].failed = "" }; b.front(); say("{\"do\":\"${text_of(q, "do")}\",\"id\":${b.active}}") }
+        "back" | "forward" | "reload" => { if b.at(b.active) is .Some(i) { b.tabs[i].failed = "" }; b.front(); { let t = if id != 0 && b.at(id).is_some() { id } else { b.active }; say("{\"do\":\"${text_of(q, "do")}\",\"id\":$t}") } }
         "panel" => { b.toggle_panel(); if b.panel { b.wake_claude() } }
         "undo" => b.undo(id)
         "stop" => if b.jobs.find_index({ j => j.thread == b.thread }) is .Some(i) { b.fail(b.jobs[i].id, "Stopped.") }

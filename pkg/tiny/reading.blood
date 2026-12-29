@@ -157,7 +157,7 @@ fn Tiny.read_tabs(mut b: Tiny, id: u32, which: Vec<str>, asks: str) needs { Web,
     for t in b.tabs {
         if t.url == "" || !t.url.starts_with("http") { continue }
         let name = "${std.text.lower(t.title)} ${std.text.lower(t.url)}"
-        let named = which.any({ w => w.trim() != "" && name.contains(std.text.lower(w.trim())) })
+        let named = which.any({ w => w.trim() != "" && (w == "#${t.id}" || !w.starts_with("#") && name.contains(std.text.lower(w.trim()))) })
         if !which.is_empty() && !named { continue }
         // Private tabs are never read together with others, nor are banks and the like unless they are named.
         if t.private { out.push("a private tab"); continue }
