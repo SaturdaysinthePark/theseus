@@ -25,7 +25,7 @@ static NSString *isPop(NSNumber *from, NSURL *u) {
     NSString *here = views[from].URL.host.lowercaseString ?: @""; if (!popsStopped || under_set(popsFree, here)) return nil; if (knownPop(u, here)) return @"list"; NSDictionary *p = pressed_[from]; if (!p || sameSite(here, u.host)) return nil; NSString *on = words(p[@"on"]); if ([on isEqual:@"button"]) return nil; if ([on isEqual:@"link"]) return !u.host.length || goesTo(p, u) ? nil : @"link"; return @"nothing";
 }
 static void saidPop(NSNumber *from, NSURL *u, BOOL here) {
-    if (from.integerValue != front) return; NSTimeInterval now = NSDate.timeIntervalSinceReferenceDate; if (now - told_ < 8 || (noted && noted.did)) return; told_ = now; BOOL web_ = [@[@"http", @"https"] containsObject:u.scheme.lowercaseString ?: @""];
+    if (from.integerValue != front) return; NSTimeInterval now = NSDate.timeIntervalSinceReferenceDate; if (now - told_ < 8) return; told_ = now; BOOL web_ = [@[@"http", @"https"] containsObject:u.scheme.lowercaseString ?: @""];
     note(@"Pop-up blocked", web_ ? [NSString stringWithFormat:@"It leads to %@", u.host] : @"It didn’t say where it leads", web_ ? @"Open" : @"", @"", 7, web_ ? ^(BOOL y) { if (!y) return; if (here) { spent[from] = @0; opened_[from] = nil; [views[from] loadRequest:[NSURLRequest requestWithURL:u]]; } else tell(@{ @"k": @"behind", @"v": u.absoluteString, @"from": from, @"front": @YES }); } : nil);
 }
 static void popped(NSNumber *nr, NSNumber *from) { opened_ = opened_ ?: [NSMutableDictionary new]; opened_[nr] = @{ @"from": from, @"at": @(NSDate.timeIntervalSinceReferenceDate) }; }

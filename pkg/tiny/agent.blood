@@ -140,6 +140,8 @@ fn Tiny.end_job(mut b: Tiny, id: u32, text: str) needs { Web, std.sys.Process, s
     let (kind, how) = (b.jobs[i].kind, outcome(text))
     if how == "" && took > (if kind == Kind.Build { 240 } else { 60 }) { how = "was slow" }
     if how != "" { say("{\"do\":\"trouble\",\"v\":${quoted("${match kind { .Build => "building a feature", .Drive => "using a page", .Read => "answering from a page", .Think => "answering" }} $how, after $took s and ${b.jobs[i].tries} ${if b.jobs[i].tries == 1 { "try" } else { "tries" }}")}}") }
+    // Told on the Mac's own list as well, when Theseus isn't in front.
+    if kind == Kind.Build && text != "" { say("{\"do\":\"finished\",\"title\":${quoted(if b.jobs[i].live { "${b.jobs[i].draft.name} is in Theseus" } else { "Your feature isn’t there yet" })},\"text\":${quoted(text[0..text.floor_char_boundary(std.num.min(text.len(), 140))])}}") }
     if b.jobs[i].online { say("{\"do\":\"modelstop\",\"tag\":\"job:$id\"}") }
     b.drop_ahead(i)
     if b.jobs[i].stage == Stage.Asking { say("{\"do\":\"unask\",\"tag\":\"${b.jobs[i].tag()}\"}") }

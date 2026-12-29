@@ -43,7 +43,7 @@ Without one, Theseus still works as a normal browser. What you ask, the page it'
 
 ## Please know
 
-This is an early version (0.2.2), and nobody outside the project has reviewed its security. **Don't use it for banking or other sensitive accounts yet.** Only add features that you asked for yourself. Small apps are kept apart, but features that change the browser itself share one space, and can see things like the names of your open tabs. It has no passkeys.
+This is an early version (0.2.3), and nobody outside the project has reviewed its security. **Don't use it for banking or other sensitive accounts yet.** Only add features that you asked for yourself. Small apps are kept apart, but features that change the browser itself share one space, and can see things like the names of your open tabs. It has no passkeys.
 
 ## Building it yourself
 
