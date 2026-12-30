@@ -3,7 +3,8 @@
 /// line that says something these rules can't say exactly is left out. A helper, which is this same program, does it and is gone.
 namespace tiny
 
-struct Rules { json: str = "[]", links: str = "", pops: str = "" }
+/// `names` is the table of plain classes and ids to hide.
+struct Rules { json: str = "[]", links: str = "", pops: str = "", names: str = "" }
 
 fn is_plain(c: u8) -> bool { c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 46 || c == 45 }
 /// A host in small letters, with nothing odd in it.
@@ -149,6 +150,41 @@ fn put_hides(mut all: Vec<str>, trigger: str, what: Vec<str>) {
     if n > 0 { r.push("\"}}"); all.push(r) }
 }
 
+/// Nearly all that a list hides everywhere is a plain class or id, some 27,000 of them. As rules of WebKit they made each page wait for 22 ms and
+/// take 6 MB more, although a page has next to none of these names. So a page gets only their fingerprints, six bytes each, looks up the names
+/// that it really has, and hides those (shield.h). Two numbers in one: 32 bits to look for and 16 to be sure. The page counts the same way.
+fn print_of(name: str) -> u64 {
+    let a = 2166136261u64
+    let b = 40503u64
+    for i in 0..name.len() { let c = name.byte(i).to_u64(); a = ((a ^ c) * 16777619) & 0xffffffff; b = ((b ^ c) * 1540483477) & 0xffffffff }
+    a << 16 | b >> 16
+}
+const SIXTY_FOUR: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+/// How many, then the numbers to look for, in order, then those to be sure, as a page can read them: base64, the small end first.
+fn table_of(names: Vec<str>) -> str {
+    let all = [print_of(n) for n in names]
+    all.sort()
+    let few: Vec<u64> = []
+    for p in all { if few.is_empty() || few[few.len() - 1] != p { few.push(p) } }
+    let bytes: Vec<u8> = []
+    for p in few { for k in [16u64, 24, 32, 40] { bytes.push((p >> k & 255).to_u8()) } }
+    for p in few { bytes.push((p & 255).to_u8()); bytes.push((p >> 8 & 255).to_u8()) }
+    while bytes.len() % 3 != 0 { bytes.push(0) }
+    let t = ""
+    let i = 0u64
+    while i < bytes.len() {
+        let v = bytes[i].to_u64() << 16 | bytes[i + 1].to_u64() << 8 | bytes[i + 2].to_u64()
+        for k in [18u64, 12, 6, 0] { let at = v >> k & 63; t.push(SIXTY_FOUR[at..at + 1]) }
+        i += 3
+    }
+    if few.is_empty() { "" } else { "${few.len()} $t" }
+}
+
+/// The host of `||host/path`.
+fn host_in(rule: str) -> str { let n = 2u64; while n < rule.len() && is_plain(rule.byte(n)) { n += 1 }; if n > rule.len() { "" } else { rule[2..n].clone() } }
+/// A host and all that it is a part of: a.b.example, b.example, example.
+fn above(h: str) -> Vec<str> { let all = [h.clone()]; for i in 1..h.len() { if h.byte(i - 1) == 46 { all.push(h[i..h.len()].clone()) } }; all }
+
 const NOTHING: str = "\"action\":{\"type\":\"ignore-previous-rules\"}}"
 const MOST_RULES: u64 = 149_000
 fn rules_from(text: str, free: Vec<str>, name: str) -> Rules {
@@ -162,6 +198,10 @@ fn rules_from(text: str, free: Vec<str>, name: str) -> Rules {
     let sites: Map<str, Vec<str>> = Map.new()
     let stop: Vec<str> = []
     let through: Vec<str> = []
+    // What is let through, by its host, and the hosts on which something is stopped, with all above them.
+    let maybe: Vec<(str, str)> = []
+    let stopped: Set<str> = Set.new()
+    let over: Set<str> = Set.new()
     let pops: Vec<str> = []
     for l in lines {
         if !counts(l) { continue }
@@ -189,15 +229,21 @@ fn rules_from(text: str, free: Vec<str>, name: str) -> Rules {
             continue
         }
         let t = trigger_of(rule, allow)
-        if t != "" { if allow { through.push("{\"trigger\":{$t},$NOTHING") } else { stop.push("{\"trigger\":{$t},\"action\":{\"type\":\"block\"}}") } }
+        if t != "" { if allow { maybe.push((host_in(rule), "{\"trigger\":{$t},$NOTHING")) } else { let h = host_in(rule); for x in above(h) { let _ = over.insert(x.clone()) }; let _ = stopped.insert(h); stop.push("{\"trigger\":{$t},\"action\":{\"type\":\"block\"}}") } }
     }
-    if !links.is_empty() { hide.push(".theseus-hides-$name") }
+    let names = hide.filter({ h => is_name(h) })
+    hide.retain({ h => !is_name(h) })
+    // An exception on a host where this list stops nothing would only cost time: more than half of them, and those with a sign for anything are dear.
+    for (h, r) in maybe { if over.contains(h) || above(h).any({ x => stopped.contains(x) }) { through.push(r.clone()) } }
+    if !links.is_empty() || !names.is_empty() { hide.push(".theseus-hides-$name") }
     let all: Vec<str> = []
-    put_hides(mut all, "\"url-filter\":\".*\",\"resource-type\":[\"document\"]", hide)
+    // Not in frames: each frame would set up these 27,000 anew, some milliseconds and megabytes, and what they mean lies in the page itself.
+    // What the lists say for a site by its name holds in its frames too.
+    put_hides(mut all, "\"url-filter\":\".*\",\"resource-type\":[\"document\"],\"load-context\":[\"top-frame\"]", hide)
     for (h, l) in sites.entries() { put_hides(mut here, on_site(h), l) }
     for part in [bare, here, stop, through] { for r in part { if all.len() < MOST_RULES { all.push(r.clone()) } } }
     if !free.is_empty() { all.push("{\"trigger\":{\"url-filter\":\".*\",\"if-domain\":[${site_list(free)}]},$NOTHING") }
-    Rules { json: "[${std.text.join(all, ",")}]", links: std.text.join(links, ","), pops: std.text.join(pops, "\n") }
+    Rules { json: "[${std.text.join(all, ",")}]", links: std.text.join(links, ","), pops: std.text.join(pops, "\n"), names: table_of(names) }
 }
 /// Neither a remark nor the head of the list, and long enough to say something.
 fn counts(l: str) -> bool { l.len() > 3 && !l.starts_with("!") && !l.starts_with("[") }
@@ -212,8 +258,9 @@ fn make_list(args: Vec<str>) -> u8 needs { Web, std.sys.Fs, std.sys.Stdio } {
     let text = std.sys.Fs.read_text(file) ?? ""
     let say_only = args[0] == "--say-rules"
     let r = rules_from(text, free, if say_only { args[1].clone() } else { args[1].split("-").get(1) ?? "" })
-    if say_only { let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${r.json}\n${r.links}\n${r.pops}")); return 0 }
+    if say_only { let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${r.json}\n${r.links}\n${r.names}\n${r.pops}")); return 0 }
     if r.links == "" { let _ = try std.sys.Fs.remove("$file.links") } else { let _ = try std.sys.write_text("$file.links", r.links) }
+    let _ = try std.sys.write_text("$file.names", r.names)
     let _ = try std.sys.write_text("$file.pops", r.pops)
     let _ = try std.sys.write_text("$file.rules", r.json)
     let code = provide { std.mem.Arena } { Web.compile(std.ffi.CStr.from_str(args[1]) ?? return 1, std.ffi.CStr.from_str("$file.rules") ?? return 1) }
@@ -231,11 +278,16 @@ test "what a list says becomes a rule, or nothing" {
 }
 test "a selector that can't be read spoils no other" {
     let r = rules_from("##.a\n##p:odd(x)\n##.b\nc.example##.d {top:0}\nc.example##.e", [], "ads")
-    assert r.json.contains("\"selector\":\".a,.b\"") && r.json.contains("\"selector\":\"p:odd(x)\"") && r.json.contains("\"selector\":\".e\"")
+    assert r.names == table_of([".a", ".b"]) && r.json.contains("\"selector\":\"p:odd(x)\"") && r.json.contains("\"selector\":\".e\"")
+}
+test "exceptions that can matter" {
+    let r = rules_from("||b.example^\n||deep.c.example^\n@@||a.b.example/x*y$$script\n@@||c.example/z$$script\n@@||d.example/q*r$$script\n@@||xb.example/s$$script", [], "ads")
+    assert r.json.contains("a\\\\.b\\\\.example/x.*y") && r.json.contains(")?c\\\\.example/z") && !r.json.contains("d\\\\.example/q") && !r.json.contains("xb\\\\.example")
 }
 test "a list as a whole" {
     let r = rules_from("[Adblock]\n! remark\n##.ad\n##a[href=\"x\"]\n#@#.kept\n##.kept\nb.example##.x\"y\n||c.example^\r\n@@||d.example^$$generichide\n||e.example^$$popup\n##.z:has-text(a)\n##.tab\there", ["f.example"], "ads")
-    assert r.json.starts_with("[{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"document\"]},\"action\":{\"type\":\"css-display-none\",\"selector\":\".ad,.theseus-hides-ads\"}}")
+    assert r.json.starts_with("[{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"document\"],\"load-context\":[\"top-frame\"]},\"action\":{\"type\":\"css-display-none\",\"selector\":\".theseus-hides-ads\"}}")
+    assert r.names == table_of([".ad"]) && table_of([]) == "" && table_of([".b", ".a", ".b"]) == table_of([".a", ".b"]) && table_of([".a"]).len() == 10
     assert r.links == "a[href=\"x\"]" && r.pops == "||e.example^$$popup"
     assert r.json.contains(".x\\\"y") && r.json.contains("d\\\\.example[:/]\",\"resource-type\":[\"document\"]},\"action\":{\"type\":\"ignore-previous") && r.json.contains("c\\\\.example") && !r.json.contains("kept") && !r.json.contains("has-text") && !r.json.contains(".tab") && r.json.ends_with("\"*f.example\"]},\"action\":{\"type\":\"ignore-previous-rules\"}}]")
 }
