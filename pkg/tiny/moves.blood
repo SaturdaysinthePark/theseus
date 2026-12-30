@@ -7,17 +7,25 @@ const MOST_PLACES: u64 = 5000
 fn kids_of(v: std.json.Value, key: str) -> Vec<std.json.Value> { list_in(v.get(key) ?? std.json.Value.Null) }
 fn is_web(u: str) -> bool { u.starts_with("http") }
 
-struct Arc { items: Map<str, std.json.Value> = Map.new(), seen: Set<str> = Set.new(), out: Vec<str> = [], space: str = "", fav: bool = false }
-/// One thing of the sidebar and all that lies in it: a tab that was kept, or a folder.
+struct Arc { items: Map<str, std.json.Value> = Map.new(), seen: Set<str> = Set.new(), out: Vec<str> = [], space: str = "", fav: bool = false, box: str = "", path: Vec<str> = [] }
+/// One thing of the sidebar and all that lies in it: a tab that was kept, or a folder. `box` is the folder that a tab lies in, and `path` the names on
+/// the way there, from the outermost: two folders may have one name.
 fn Arc.go(mut a: Arc, id: str, folder: str, deep: u32) {
     if deep > 64 || a.out.len() > MOST_PLACES || !a.seen.insert(id.clone()) { return }
     let x = a.items.get_cloned(id) ?? return
     let own = text_of(x, "title")
     let tab = (x.get("data") ?? std.json.Value.Null).get("tab") ?? std.json.Value.Null
     let url = text_of(tab, "savedURL")
-    if is_web(url) { a.out.push("{\"url\":${quoted(url)},\"title\":${quoted(if own != "" { own.clone() } else { text_of(tab, "savedTitle") })},\"folder\":${quoted(if folder != "" { folder.clone() } else { a.space.clone() })},\"space\":${quoted(a.space)},\"own\":${quoted(own)},\"fav\":${a.fav}}") }
+    if is_web(url) { a.out.push("{\"url\":${quoted(url)},\"title\":${quoted(if own != "" { own.clone() } else { text_of(tab, "savedTitle") })},\"folder\":${quoted(if folder != "" { folder.clone() } else { a.space.clone() })},\"space\":${quoted(a.space)},\"own\":${quoted(own)},\"box\":${quoted(a.box)},\"path\":[${std.text.join([quoted(p) for p in a.path], ",")}],\"fav\":${a.fav}}") }
+    // Two pages side by side are no folder, and neither is what holds a whole space.
+    let data = x.get("data") ?? std.json.Value.Null
+    let box = deep > 0 && tab.get_view("savedURL").is_none() && data.get_view("splitView").is_none() && (own != "" || data.get_view("list").is_some())
+    let was = (a.box.clone(), a.path.clone())
+    if box { a.box = id.clone(); a.path.push(if own != "" { own.clone() } else { "Folder" }) }
     let name = if own != "" { own } else { folder.clone() }
     for k in strings_of(x, "childrenIds") { a.go(k, name, deep + 1) }
+    a.box = was.0
+    a.path = was.1
 }
 /// Favorites first, then what is pinned in each space, under the name of the space.
 fn arc_places(text: str) -> str {
@@ -62,8 +70,14 @@ fn say_places(kind: str) -> u8 needs { std.sys.Stdio } {
 
 test "the sidebar of Arc" {
     let one = "{\"sidebar\":{\"containers\":[{\"global\":{}},{\"spaces\":[\"s\",{\"id\":\"s\",\"title\":\"Work\",\"newContainerIDs\":[{\"pinned\":{}},\"P\",{\"unpinned\":{}},\"U\"]}],\"topAppsContainerIDs\":[{\"default\":true},\"T\"],\"items\":[\"T\",{\"id\":\"T\",\"childrenIds\":[\"a\"]},{\"id\":\"P\",\"childrenIds\":[\"f\",\"P\"]},{\"id\":\"f\",\"title\":\"Folder\",\"childrenIds\":[\"b\"]},{\"id\":\"a\",\"data\":{\"tab\":{\"savedURL\":\"https://a.example/\",\"savedTitle\":\"A\"}}},{\"id\":\"b\",\"title\":\"Mine\",\"data\":{\"tab\":{\"savedURL\":\"https://b.example/\",\"savedTitle\":\"B\"}}},{\"id\":\"U\",\"data\":{\"tab\":{\"savedURL\":\"https://no.example/\"}}}]}]}}"
-    assert arc_places(one) == "[{\"url\":\"https://a.example/\",\"title\":\"A\",\"folder\":\"\",\"space\":\"\",\"own\":\"\",\"fav\":true},{\"url\":\"https://b.example/\",\"title\":\"Mine\",\"folder\":\"Folder\",\"space\":\"Work\",\"own\":\"Mine\",\"fav\":false}]"
+    assert arc_places(one) == "[{\"url\":\"https://a.example/\",\"title\":\"A\",\"folder\":\"\",\"space\":\"\",\"own\":\"\",\"box\":\"\",\"path\":[],\"fav\":true},{\"url\":\"https://b.example/\",\"title\":\"Mine\",\"folder\":\"Folder\",\"space\":\"Work\",\"own\":\"Mine\",\"box\":\"f\",\"path\":[\"Folder\"],\"fav\":false}]"
     for no in ["", "{", "[]", "{\"sidebar\":\"x\"}", "{\"sidebar\":{\"containers\":{\"spaces\":1}}}", "{\"sidebar\":{\"containers\":[{\"spaces\":\"x\",\"items\":7}]}}"] { assert arc_places(no) == "[]" }
+}
+test "folders in folders of Arc" {
+    let tab: fn(str) -> str = { id => "{\"id\":\"$id\",\"data\":{\"tab\":{\"savedURL\":\"https://$id.example/\"}}}" }
+    let got = arc_places("{\"sidebar\":{\"containers\":[{\"spaces\":[{\"title\":\"W\",\"containerIDs\":[\"pinned\",\"P\"]}],\"items\":[{\"id\":\"P\",\"childrenIds\":[\"f\",\"s\",\"n\"]},{\"id\":\"f\",\"title\":\"One\",\"childrenIds\":[\"g\",\"b\"]},{\"id\":\"g\",\"title\":\"Two\",\"childrenIds\":[\"a\"]},{\"id\":\"s\",\"title\":\"Both\",\"data\":{\"splitView\":{}},\"childrenIds\":[\"c\"]},{\"id\":\"n\",\"data\":{\"list\":{}},\"childrenIds\":[\"d\"]},${tab("a")},${tab("b")},${tab("c")},${tab("d")}]}]}}")
+    let all = [ "${text_of(p, "box")}:${std.text.join(strings_of(p, "path"), "/")}" for p in list_in(std.json.Value.parse(got) ?? std.json.Value.Null)]
+    assert all == ["g:One/Two", "f:One", ":", "n:Folder"]
 }
 test "bookmarks in folders" {
     assert marks_of("{\"roots\":{\"bookmark_bar\":{\"children\":[{\"type\":\"url\",\"name\":\"M\",\"url\":\"https://m.example/\"},7,{\"type\":\"folder\",\"name\":\"Deep\",\"children\":[{\"type\":\"url\",\"name\":\"I\",\"url\":\"https://i.example/\"},{\"type\":\"url\",\"url\":\"javascript:x\"}]}]},\"other\":3}}") == "[{\"url\":\"https://m.example/\",\"title\":\"M\",\"folder\":\"\"},{\"url\":\"https://i.example/\",\"title\":\"I\",\"folder\":\"Deep\"}]"
