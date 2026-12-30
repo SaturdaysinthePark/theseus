@@ -4,7 +4,7 @@
 
 A tiny Mac browser that you change by asking. Tell the chat what you want, such as "put my tabs across the top" or "give me a home screen with a clock", and it builds that into the browser while you use it.
 
-**[Download Theseus for Mac](https://github.com/SaturdaysinthePark/theseus/releases/latest/download/Theseus.zip)** (Apple silicon, macOS 15 or later)
+**[Download Theseus for Mac](https://github.com/SaturdaysinthePark/theseus/releases/latest/download/Theseus.dmg)** (Apple silicon, macOS 15 or later)
 
 ![Theseus showing a Wikipedia page, with the chat answering a question about it](docs/theseus.jpg)
 
@@ -46,7 +46,7 @@ Without one, Theseus still works as a normal browser. What you ask, the page it'
 
 ## Please know
 
-This is a beta (0.3.0), and nobody outside the project has reviewed its security. **Don't use it for banking or other sensitive accounts yet.** Only add features that you asked for yourself. Small apps are kept apart, but features that change the browser itself share one space, and can see things like the names of your open tabs. It has no passkeys.
+This is a beta (0.3.0.1), and nobody outside the project has reviewed its security. **Don't use it for banking or other sensitive accounts yet.** Only add features that you asked for yourself. Small apps are kept apart, but features that change the browser itself share one space, and can see things like the names of your open tabs. It has no passkeys.
 
 ## Building it yourself
 

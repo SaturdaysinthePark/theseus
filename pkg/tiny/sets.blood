@@ -36,7 +36,7 @@ const SETS: [str; 61] = [
     "notetime|chat|pick|=Normal,short=Short,long=Long|look|How long they stay||how long notifications stay: short, long, or empty",
     "search|chat|pick|google=Google,duckduckgo=DuckDuckGo,bing=Bing,kagi=Kagi||||duckduckgo, google, bing, kagi",
     "start|chat|pick|=Your tabs from last time,empty=An empty window||||empty to start without the tabs of last time",
-    "autoplay|chat|pick|=As the page wants,quiet=Only without sound,block=Never by themselves|sites|Videos that start by themselves|For all websites. Single ones can differ, under Websites|videos that start by themselves: quiet for only without sound, block for never, empty for as the page wants",
+    "autoplay|chat|pick|=As the page wants,quiet=Only without sound,block=Never by themselves|sites|Videos that start by themselves|Single websites can differ|videos that start by themselves: quiet for only without sound, block for never, empty for as the page wants",
     "arrange|chat|pick|=By itself,row=Side by side,column=One below the other,grid=In a grid|tabs|Pages shown together|How they stand. A right-click on such tabs changes one of them|how pages that are shown together stand: row for all next to each other, column for one below the other, grid for squares, or empty",
     "newtab|chat|pick|=At the end,next=Next to the one in front|tabs|New tabs open||next so that new tabs open next to the one in front, empty for the end",
     "shortcuts|chat|words|||||words that search a site from the address box, as word=address with %s where the search goes, with spaces between: yt=https://www.youtube.com/results?search_query=%s; keep the ones that are there",

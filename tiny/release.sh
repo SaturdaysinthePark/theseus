@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes the Theseus.zip that people download: built, signed, looked over by Apple, and with Apple's ticket in it. It publishes nothing.
+# Makes the Theseus.dmg that people download, and the Theseus.zip that updates come from: built, signed, looked over by Apple, and with Apple's ticket in it. It publishes nothing.
 # Once on this Mac: a "Developer ID Application" certificate in the Keychain, and the name and password for Apple's check, which
 # "xcrun notarytool store-credentials theseus" asks for and keeps in the Keychain too. None of that is ever in this folder.
 set -eu; cd "$(dirname "$0")/.."; version=$(cat tiny/version); app=out/Theseus.app; zip=out/release/Theseus.zip
@@ -14,4 +14,5 @@ mkdir -p out/release; rm -f "$zip"; ditto -c -k --keepParent "$app" "$zip"
 said=$(xcrun notarytool submit "$zip" --keychain-profile theseus --wait --output-format json); id=$(echo "$said" | plutil -extract id raw -o - -); state=$(echo "$said" | plutil -extract status raw -o - -)
 [ "$state" = Accepted ] || { say "Apple said: $state"; xcrun notarytool log "$id" --keychain-profile theseus >&2; exit 1; }
 xcrun stapler staple "$app"; spctl --assess --type execute --verbose=2 "$app"; rm -f "$zip"; ditto -c -k --keepParent "$app" "$zip"
-say "Theseus $version is ready: $zip, $(stat -f %z "$zip") bytes"; shasum -a 256 "$zip"
+tiny/dmg.sh "$app" out/release/Theseus.dmg
+say "Theseus $version is ready: $zip, $(stat -f %z "$zip") bytes"; shasum -a 256 "$zip" out/release/Theseus.dmg
