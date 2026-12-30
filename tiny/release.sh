@@ -9,7 +9,7 @@ SIGN=${SIGN:-$found}; [ -n "$SIGN" ] || { say "There is no Developer ID Applicat
 [ "$(echo "$SIGN" | wc -l)" -eq 1 ] || { say "There are several certificates. Choose one with SIGN=\"…\":"; say "$SIGN"; exit 1; }
 xcrun notarytool history --keychain-profile theseus >/dev/null 2>&1 || { say "Apple's check can't be reached with the profile \"theseus\". Run: xcrun notarytool store-credentials theseus"; exit 1; }
 [ -z "$(git status --porcelain -- pkg/tiny tiny)" ] || { say "Commit pkg/tiny and tiny first, so that it is known what is in this version."; exit 1; }
-export PATH="$HOME/.blood/bin:$PATH" SIGN; blood build tiny.main --opt z --lto full -o out/tiny; tiny/app.sh Theseus io.github.saturdaysinthepark.theseus
+export PATH="$HOME/.blood/bin:$PATH" SIGN; tiny/build.sh; tiny/app.sh Theseus io.github.saturdaysinthepark.theseus
 mkdir -p out/release; rm -f "$zip"; ditto -c -k --keepParent "$app" "$zip"
 said=$(xcrun notarytool submit "$zip" --keychain-profile theseus --wait --output-format json); id=$(echo "$said" | plutil -extract id raw -o - -); state=$(echo "$said" | plutil -extract status raw -o - -)
 [ "$state" = Accepted ] || { say "Apple said: $state"; xcrun notarytool log "$id" --keychain-profile theseus >&2; exit 1; }

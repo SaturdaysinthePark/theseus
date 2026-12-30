@@ -1,0 +1,184 @@
+/// Setups: whole ways that the browser can be. All features lie in one place, and a setup says which of them are its own, which are on, and how
+/// the browser looks and is laid out. So nothing is there twice, and what a feature remembers is the same in each. Tabs, history, bookmarks
+/// and sign-ins aren't part of it. Number 0 is the browser as it came: it can't be changed, as the first change there starts a new setup.
+namespace tiny
+
+struct Setup { id: u32 = 0, name: str = "Original", own: Vec<u32> = [], off: Vec<u32> = [], builtin_off: Vec<u32> = [], sets: Vec<(str, str)> = [], apps: Vec<u32> = [] }
+
+/// What the person likes in any browser stays as it is in all setups: how to search, privacy, and what is kept.
+fn in_setup(k: str) -> bool { let p = set_line(k); if p.is_empty() { return false }; k == "docks" || k == "keys" || p[1] == "chat" && !(k is "search" | "start" | "shortcuts" | "tongue" | "cookies" | "popups" | "autoplay") }
+/// Folding the sidebar or pulling its edge is use and no change, also in the browser as it came.
+fn is_soft(k: str) -> bool { k is "side" | "sidewide" | "panelwide" | "look" | "docks" }
+fn setup_keys() -> Vec<str> { [k.clone() for k in [s.split("|")[0].clone() for s in SETS] if in_setup(k)] }
+test "what belongs to a setup" {
+    assert in_setup("tabs") && in_setup("accent") && in_setup("docks") && in_setup("look")
+    assert !in_setup("search") && !in_setup("model") && !in_setup("savepw") && !in_setup("cookies") && !in_setup("nothing")
+}
+fn Settings.value(s: Settings, k: str) -> str { match k { "look" => s.look.clone(), "side" => s.side.clone(), "bar" => s.bar.clone(), _ => s.more.get_cloned(k) ?? "" } }
+
+fn Setup.told(s: Setup) -> str { "{\"id\":${s.id},\"name\":${quoted(s.name)},\"own\":${numbers(s.own)},\"off\":${numbers(s.off)},\"builtin\":${numbers(s.builtin_off)},\"apps\":${numbers(s.apps)},\"sets\":[${std.text.join([("[${quoted(p.0)},${quoted(p.1)}]") for p in s.sets], ",")}]}" }
+fn numbers(l: Vec<u32>) -> str { "[${std.text.join([("$x") for x in l], ",")}]" }
+fn read_setup(v: std.json.Value) -> Setup {
+    let sets: Vec<(str, str)> = []
+    for p in list_in(v.get("sets") ?? std.json.Value.Null) { let two = [x.as_str() ?? "" for x in list_in(p)]; if two.len() == 2 && in_setup(two[0]) { sets.push((two[0].clone(), two[1].clone())) } }
+    Setup { id: number_of(v, "id"), name: text_of(v, "name"), own: list_of(v, "own"), off: list_of(v, "off"), builtin_off: list_of(v, "builtin"), apps: list_of(v, "apps"), sets }
+}
+test "a setup is kept and read again" {
+    let s = Setup { id: 3, name: "Game \"Boy\"", own: [1, 7], off: [7], builtin_off: [9002], sets: [("tabs", "top"), ("accent", "#ff0000")], apps: [1] }
+    let r = read_setup(std.json.Value.parse(s.told()) ?? std.json.Value.Null)
+    assert r.told() == s.told()
+    assert read_setup(std.json.Value.parse("{\"id\":4,\"name\":\"x\",\"sets\":[[\"model\",\"evil\"],[\"tabs\"]]}") ?? std.json.Value.Null).sets.is_empty()
+}
+
+fn Tiny.setup_at(b: Tiny, id: u32) -> Option<u64> { b.setups.find_index({ s => s.id == id }) }
+fn Tiny.setup_name(b: Tiny) -> str { if b.setup_at(b.setup) is .Some(i) { b.setups[i].name.clone() } else { "Original" } }
+fn Tiny.owns(b: Tiny, id: u32) -> bool { if b.setup_at(b.setup) is .Some(i) { b.setups[i].own.contains(id) } else { false } }
+/// In how many other setups a feature is.
+fn Tiny.elsewhere(b: Tiny, id: u32) -> u64 { [s.id for s in b.setups if s.id != b.setup && s.own.contains(id)].len() }
+/// Written before anything is changed, with where it goes. So one that was interrupted is carried on at the next start.
+fn Tiny.keep_setups(mut b: Tiny, to: str) needs { std.sys.Fs } { b.was_kept(safely("${b.data}/setups.json", "{\"now\":${b.setup}${if to == "" { "" } else { ",\"to\":$to" }},\"all\":[${std.text.join([s.told() for s in b.setups], ",")}]}")) }
+/// At the start. Before there were setups, all that is there belongs to the first one.
+fn Tiny.read_setups(mut b: Tiny) needs { std.sys.Fs } {
+    let v = std.json.Value.parse(std.sys.Fs.read_text("${b.data}/setups.json") ?? "") ?? std.json.Value.Null
+    b.setups = [s.clone() for s in [read_setup(x) for x in list_in(v.get("all") ?? std.json.Value.Null)] if s.id != 0 && s.name != ""]
+    b.setup = number_of(v, "now")
+    if b.setups.is_empty() && v.get_view("now").is_none() { b.setups = [Setup { id: 1, name: "My setup", own: [c.id for c in b.changes if !c.builtin] }]; b.setup = 1 }
+    if b.setup != 0 && b.setup_at(b.setup).is_none() { b.setup = 0 }
+    if v.get_view("to").is_some() { b.setup_next = number_of(v, "to") + 1 }
+}
+/// How it is now goes into the setup that is on.
+fn Tiny.take_setup(mut b: Tiny) {
+    let i = b.setup_at(b.setup) ?? return
+    let own = [x for x in b.setups[i].own if b.changes.any({ c => c.id == x })]
+    b.setups[i].off = [c.id for c in b.changes if c.off && own.contains(c.id)]
+    b.setups[i].builtin_off = [c.id for c in b.changes if c.builtin && c.off]
+    b.setups[i].apps = [app_in(t.url) for t in b.tabs if app_in(t.url) != 0 && app_in(t.url) != SETTINGS_TAB]
+    b.setups[i].own = own
+    let sets: Vec<(str, str)> = []
+    for k in setup_keys() { let v = b.settings.value(k); if v != "" { sets.push((k.clone(), v)) } }
+    b.setups[i].sets = sets
+}
+/// Turns to another one. Empty when it is done, or why it can't be.
+fn Tiny.turn_setup(mut b: Tiny, id: u32) -> str needs { Web, std.sys.Fs, std.sys.Env } {
+    if id != 0 && b.setup_at(id).is_none() { return "There is no such setup." }
+    if b.jobs.any({ j => j.kind == Kind.Build }) { return "Something is still being built. Wait until it is done, or stop it." }
+    b.take_setup()
+    b.keep_setups("$id")
+    b.wear(id)
+    ""
+}
+fn Tiny.wear(mut b: Tiny, id: u32) needs { Web, std.sys.Fs, std.sys.Env } {
+    let s = if b.setup_at(id) is .Some(i) { b.setups[i].clone() } else { Setup {} }
+    let pages = false
+    for c in 0..b.changes.len() {
+        let n = b.changes[c].id
+        let off = if b.changes[c].builtin { s.builtin_off.contains(n) } else { !s.own.contains(n) || s.off.contains(n) }
+        if off == b.changes[c].off { continue }
+        b.changes[c].off = off
+        if b.changes[c].on_pages() { pages = true }
+        if !b.changes[c].builtin { b.mark_off(n, off) }
+    }
+    b.keep_builtins()
+    for k in setup_keys() {
+        let v = if s.sets.find_index({ p => p.0 == k }) is .Some(p) { s.sets[p].1.clone() } else { "" }
+        if v == b.settings.value(k) { continue }
+        match k {
+            "look" => { b.settings.look = v.clone(); say("{\"do\":\"look\",\"v\":${quoted(v)}}") }
+            "side" => b.settings.side = v
+            "bar" => b.settings.bar = v
+            _ => { b.settings.more.insert(k.clone(), v); b.apply_more(k) }
+        }
+    }
+    b.keep_settings()
+    b.setup = id
+    b.keep_setups("")
+    b.rev += 1
+    // What a feature did outside of the interface goes with it. It does it again when it is on.
+    say("{\"do\":\"icon!\",\"v\":\"\"}")
+    say("{\"do\":\"badge\",\"v\":\"\"}")
+    b.scripted = "-"
+    b.dress()
+    for h in [l.1.clone() for l in b.site_looks] { for t in b.tabs { let at = host_of(t.url).split(":")[0].clone(); if at == h || at.ends_with(".$h") { say("{\"do\":\"js\",\"id\":${t.id},\"v\":${quoted(b.look_script(h))}}") } } }
+    let front = b.active
+    for a in s.apps { if b.room_at(a).is_some() && b.app_tab(a).is_none() { b.open_app(a) } }
+    if front != 0 && b.at(front).is_some() && b.active != front { b.show_tab(front) }
+    if pages && b.active != 0 && b.at(b.active) is .Some(i) && app_in(b.tabs[i].url) == 0 { say("{\"do\":\"reload\",\"id\":${b.active}}") }
+    b.tell_setups()
+}
+fn Tiny.mark_off(b: Tiny, id: u32, off: bool) needs { std.sys.Fs } { let mark = "${b.data}/changes/$id/off"; if off { let _ = try std.sys.write_text(mark, "") } else { let _ = try std.sys.Fs.remove(mark) } }
+/// The Mac's own menu has them as well. No feature can change that, so there is always a way back.
+fn Tiny.tell_setups(b: Tiny) needs { Web } { say("{\"do\":\"setups\",\"now\":${b.setup},\"v\":[${std.text.join([("{\"id\":${s.id},\"name\":${quoted(s.name)}}") for s in b.setups], ",")}]}") }
+fn Tiny.setups_told(b: Tiny) -> str { "\"setup\":${b.setup},\"setups\":[${std.text.join([("{\"id\":${s.id},\"name\":${quoted(s.name)},\"n\":${[x for x in s.own if b.changes.any({ c => c.id == x })].len()}}") for s in b.setups], ",")}]" }
+
+fn setup_name_from(v: str) -> str { let n = v.replace("\n", " ").replace("\"", "").replace("<", "").trim(); if n.len() > 40 { n[0..n.floor_char_boundary(40)].trim() } else { n } }
+fn Tiny.is_taken(b: Tiny, x: str) -> bool { std.text.lower(x) == "original" || b.setups.any({ s => std.text.lower(s.name) == std.text.lower(x) }) }
+/// A name that no other one has.
+fn Tiny.free_name(b: Tiny, want: str) -> str {
+    let n = setup_name_from(want)
+    if n == "" { n = "My setup" }
+    if !b.is_taken(n) { return n }
+    let k = 2u32
+    while b.is_taken("$n $k") { k += 1 }
+    "$n $k"
+}
+/// A new one, like the one that is on or like the browser as it came, and turns to it.
+fn Tiny.new_setup(mut b: Tiny, name: str, plain: bool) -> str needs { Web, std.sys.Fs, std.sys.Env } {
+    if b.setups.len() >= 40 { return "There are 40 setups already. Delete one first." }
+    if b.jobs.any({ j => j.kind == Kind.Build }) { return "Something is still being built. Wait until it is done, or stop it." }
+    b.take_setup()
+    let s = if plain { Setup {} } else if b.setup_at(b.setup) is .Some(i) { b.setups[i].clone() } else { Setup {} }
+    s.id = b.next_setup()
+    s.name = b.free_name(name)
+    let id = s.id
+    b.setups.push(s)
+    b.turn_setup(id)
+}
+fn Tiny.next_setup(b: Tiny) -> u32 { let n = 0u32; for s in b.setups { n = std.num.max(n, s.id) }; n + 1 }
+/// The first change to the browser as it came starts a new setup, so that Original stays what it is.
+fn Tiny.leave_original(mut b: Tiny) needs { Web, std.sys.Fs } {
+    if b.setup != 0 { return }
+    let name = b.free_name("My setup")
+    b.setups.push(Setup { id: b.next_setup(), name: name.clone() })
+    b.setup = b.setups[b.setups.len() - 1].id
+    b.take_setup()
+    b.keep_setups("")
+    b.tell_setups()
+    say("{\"do\":\"note\",\"title\":${quoted("This is now “$name”")},\"text\":\"Original stays as it came\"}")
+}
+fn Tiny.name_setup(mut b: Tiny, id: u32, name: str) -> str needs { Web, std.sys.Fs } {
+    let i = b.setup_at(id) ?? return "Original keeps its name."
+    let was = b.setups[i].name.clone()
+    b.setups[i].name = "\u{1}"
+    b.setups[i].name = if setup_name_from(name) == "" { was } else { b.free_name(name) }
+    b.keep_setups("")
+    b.tell_setups()
+    ""
+}
+/// Deletes one. Its features stay, and can be used in any other.
+fn Tiny.drop_setup(mut b: Tiny, id: u32) -> str needs { Web, std.sys.Fs, std.sys.Env } {
+    if b.setup_at(id).is_none() { return "Original can’t be deleted." }
+    if id == b.setup { let no = b.turn_setup(if b.setups.find_index({ s => s.id != id }) is .Some(k) { b.setups[k].id } else { 0 }); if no != "" { return no } }
+    b.setups.retain({ s => s.id != id })
+    b.keep_setups("")
+    b.tell_setups()
+    ""
+}
+/// By its name, as people say it. Original is also the plain one.
+fn Tiny.setup_called(b: Tiny, v: str) -> Option<u32> {
+    let w = std.text.lower(v.trim())
+    if w is "original" | "the original" | "plain" | "default" | "as it came" { if !b.setups.any({ s => std.text.lower(s.name) == w }) { return .Some(0) } }
+    for s in b.setups { if std.text.lower(s.name) == w { return .Some(s.id) } }
+    let near = [s.id for s in b.setups if w != "" && std.text.lower(s.name).contains(w)]
+    if near.len() == 1 { .Some(near[0]) } else { .None }
+}
+/// From the interface, the chat or the Mac's menu.
+fn Tiny.setup_do(mut b: Tiny, how: str, id: u32, name: str) -> str needs { Web, std.sys.Fs, std.sys.Env } {
+    match how {
+        "turn" => if id == b.setup { "" } else { b.turn_setup(id) }
+        "copy" => b.new_setup(if name == "" { "${b.setup_name()} copy" } else { name }, false)
+        "new" => b.new_setup(name, true)
+        "name" => b.name_setup(id, name)
+        "drop" => b.drop_setup(id)
+        _ => "There is no such thing."
+    }
+}

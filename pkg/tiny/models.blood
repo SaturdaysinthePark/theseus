@@ -60,6 +60,40 @@ fn model_body(way: str, model: str, system: str, talk: Vec<(str, str)>, pics: Ve
     if way == "claude" { "{\"model\":${quoted(model)},\"max_tokens\":$room,\"stream\":true,\"system\":${quoted(system)},\"messages\":[$messages]}" } else { "{\"model\":${quoted(model)},\"stream\":true,\"messages\":[$messages]}" }
 }
 
+/// Free models are often full, so several are asked in turn: three at a time, which OpenRouter goes through by itself, and at last whichever free
+/// one it has. Never one that costs something. Little thinking is asked for, as they get lost in it.
+struct FreeOne { id: str, made: u64 }
+const FREE_FIRST: [str; 6] = ["glm-", "nemotron-3-ultra", "intellect-", "nemotron-", "flint", "gemma-"]
+/// Those that can build: with tools, and room for the whole interface. Known good ones come first, then the newest.
+fn free_ones(all: Vec<std.json.Value>) -> Vec<str> {
+    let rest: Vec<FreeOne> = []
+    for m in all {
+        let id = text_of(m, "id")
+        if !id.ends_with(":free") || id.starts_with("~") || id.contains("\"") || number_of(m, "room") < 200_000 || !strings_of(m, "can").contains("tools") { continue }
+        rest.push(FreeOne { id, made: (if m.get_view("made") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }).to_u64() })
+    }
+    let out: Vec<str> = []
+    for first in FREE_FIRST { for id in newest([r.clone() for r in rest if r.id.contains(first) && !r.id.contains("nano")]) { if !out.contains(id) { out.push(id.clone()) } } }
+    for id in newest(rest) { if !out.contains(id) { out.push(id.clone()) } }
+    out
+}
+fn newest(l: Vec<FreeOne>) -> Vec<str> { let left = [r.clone() for r in l]; let out: Vec<str> = []; while !left.is_empty() { let best = 0u64; for i in 1..left.len() { if left[i].made > left[best].made { best = i } }; out.push(left[best].id.clone()); let _ = try left.remove(best) }; out }
+fn free_tries(ones: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for from in [0u64, 3] { if ones.len() > from { out.push("{\"models\":${quoted_list([ones[i].clone() for i in from..std.num.min(from + 3, ones.len())])},\"reasoning\":{\"effort\":\"low\"}}") } }
+    out.push("{\"model\":\"openrouter/free\",\"reasoning\":{\"effort\":\"low\"}}")
+    std.text.join(out, ",")
+}
+/// What goes along with a question to such a model.
+fn Tiny.in_turn(b: Tiny, model: str) -> str { if model == "free" { ",\"tries\":[${free_tries(b.free_ones)}]" } else { "" } }
+test "free models, the best first and none that costs" {
+    let all = std.json.Value.parse("[{\"id\":\"a/paid\",\"room\":999999,\"can\":[\"tools\"]},{\"id\":\"g/gemma-4:free\",\"room\":262144,\"can\":[\"tools\"],\"made\":5},{\"id\":\"n/new:free\",\"room\":262144,\"can\":[\"tools\"],\"made\":9},{\"id\":\"n/old:free\",\"room\":262144,\"can\":[\"tools\"],\"made\":2},{\"id\":\"s/small:free\",\"room\":8000,\"can\":[\"tools\"]},{\"id\":\"n/none:free\",\"room\":262144},{\"id\":\"z/glm-5:free\",\"room\":262144,\"can\":[\"tools\"]},{\"id\":\"~z/glm-latest:free\",\"room\":262144,\"can\":[\"tools\"]}]") ?? std.json.Value.Null
+    let l = free_ones(list_in(all))
+    assert std.text.join(l, " ") == "z/glm-5:free g/gemma-4:free n/new:free n/old:free"
+    let t = std.json.Value.parse("[${free_tries(l)}]") ?? std.json.Value.Null
+    assert t.len() == 3 && !free_tries(l).contains("paid") && free_tries([]) == "{\"model\":\"openrouter/free\",\"reasoning\":{\"effort\":\"low\"}}"
+}
+
 /// Whether the person chose another service, and what the model there is called.
 fn Settings.elsewhere(s: Settings) -> bool { s.base != "" }
 /// The model for a kind of work: building can have one of its own.
@@ -105,14 +139,14 @@ fn Tiny.start_model(mut b: Tiny, id: u32, words: str) needs { Web, std.sys.Proce
     let pick = b.settings.pick(kind)
     let model = pick.there()
     if model == "" { return b.fail(id, "Choose a model first: Settings, Models.") }
-    let system = match kind { .Build => "$ABOUT_CHANGES${interface_for(b.html, b.jobs[i].ground)}$WITHOUT_TOOLS", .Think => ABOUT_THINKING.clone(), .Read => ABOUT_QUESTIONS.clone(), .Drive => ABOUT_ACTING.clone() }
+    let system = match kind { .Build => "$ABOUT_CHANGES${interface_for(b.html, b.jobs[i].ground)}$WITHOUT_TOOLS", .Think => about_thinking(), .Read => ABOUT_QUESTIONS.clone(), .Drive => ABOUT_ACTING.clone() }
     // Deciding and reading stand alone. Building and using a page go on from what was said before.
     if kind == Kind.Think || kind == Kind.Read || b.jobs[i].talked_as != kind { b.jobs[i].talk = [] }
     b.jobs[i].talked_as = kind
     b.jobs[i].talk.push(("user", words.clone()))
     b.jobs[i].online = true
     let body = model_body(pick.way, model, system, b.jobs[i].talk, b.jobs[i].pics, if kind == Kind.Build { 32000 } else { 8000 })
-    say("{\"do\":\"model\",\"tag\":\"job:$id\",\"way\":${quoted(pick.way)},\"base\":${quoted(pick.base)},\"out\":${quoted(b.jobs[i].out)},\"body\":$body}")
+    say("{\"do\":\"model\",\"tag\":\"job:$id\",\"way\":${quoted(pick.way)},\"base\":${quoted(pick.base)},\"out\":${quoted(b.jobs[i].out)}${b.in_turn(model)},\"body\":$body}")
 }
 /// What such a model answered: files go where they belong, and the words are the answer.
 fn Tiny.model_said(mut b: Tiny, i: u64, result: str) -> str needs { std.sys.Fs } {

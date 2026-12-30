@@ -34,6 +34,6 @@ static BOOL helloDo(NSString *what, NSDictionary *d) {
     else if (trying() && [what isEqual:@"sheet?"]) { NSMutableArray *a = [NSMutableArray new], *q = [NSMutableArray arrayWithObject:window.attachedSheet.contentView ?: [NSView new]]; while (q.count) { NSView *x = q[0]; [q removeObjectAtIndex:0]; if ([x isKindOfClass:NSTextField.class]) [a addObject:((NSTextField *)x).stringValue]; [q addObjectsFromArray:x.subviews]; } tell(@{ @"k": @"answer", @"tag": @"debug", @"v": window.attachedSheet ? [[a componentsJoinedByString:@" | "] stringByReplacingOccurrencesOfString:@"\n" withString:@" "] : @"none" }); }
     else if (trying() && [what isEqual:@"sheet.png"]) { NSView *x = window.attachedSheet.contentView; if (x) { NSBitmapImageRep *b = [x bitmapImageRepForCachingDisplayInRect:x.bounds]; [x cacheDisplayInRect:x.bounds toBitmapImageRep:b]; [[b representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:words(d[@"v"]) atomically:YES]; } }
     else if (trying() && [what isEqual:@"sheetnews"]) updNews_();
-    else if (trying() && [what isEqual:@"sheet!"]) { if (window.attachedSheet) [window endSheet:window.attachedSheet returnCode:[d[@"v"] boolValue] ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn]; }
+    else if (trying() && [what isEqual:@"sheet!"]) { if (window.attachedSheet) [window endSheet:window.attachedSheet returnCode:[d[@"n"] intValue] ? NSAlertFirstButtonReturn + [d[@"n"] intValue] - 1 : [d[@"v"] boolValue] ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn]; }
     else return NO; return YES;
 }

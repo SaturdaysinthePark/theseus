@@ -1,0 +1,95 @@
+/// One list of all that can be set. Settings, what the chat may change, how its instructions tell of it, and what is kept all come from here,
+/// so that they can't disagree. A new setting is one line here, and the place that does what it says.
+namespace tiny
+
+/// key | who | kind | values | page of Settings | label | about it | what the chat is told
+/// who: chat, or own for what only the person changes. kind: pick (value=Label, the first is how it came), on (empty is on, off is off), num (from-to),
+/// colour, order (names of the parts, see `arranged` in the interface), words. Without a label a page of Settings draws it by itself, or it isn't shown.
+const SETS: [str; 61] = [
+    "look|chat|pick|=As the Mac,light=Light,dark=Dark|look|||light, dark, or empty for as the Mac",
+    "accent|chat|colour||look|||a colour as #rrggbb, or empty",
+    "glass|chat|num|0-100|look|||0 clear to 100 solid",
+    "textsize|chat|pick|=Normal,small=Small,large=Large,larger=Larger|look|Text size|Of the browser itself. Pages have a zoom of their own|size of the browser’s own words, not of pages: small, large, larger, or empty",
+    "density|chat|pick|=Normal,compact=Compact,roomy=Roomy|look|Rows of tabs|How close they stand together|how close the rows of tabs stand: compact, roomy, or empty",
+    "round|chat|num|0-20|look|Corners|From square to round|roundness of corners, 0 to 20, usually 10",
+    "side|chat|pick|=Open,folded=Folded|look|||folded or empty, for the column of tabs",
+    "sidewide|chat|num|160-420|look|||width of the column of tabs, 160 to 420, usually 226",
+    "tabs|chat|pick|=At the left,right=At the right,top=In a row on top|tabs|Where tabs are||top for tabs in a row across the top, right for the column at the right, empty for the column at the left",
+    "panelside|chat|pick|=At the right,left=At the left|look|Chat and side panel||left or empty, for where the chat and the side panel stand",
+    "panelwide|chat|num|300-720|look|||width of the chat, 300 to 720, usually 372",
+    "bar|chat|pick|=Above the page,side=In the sidebar|look|||empty for the toolbar with the address above the page, or side to have it in the sidebar, with the address in the menu of the tab",
+    "barset|chat|words||look|||the buttons beside the address, all of them in their order, or none, or empty for the usual copy,mark,site: hide, copy, share, mark, pin, split, read, translate, mute, print, site, where site is the menu of the site (other buttons there are a build, which adds to barTools)",
+    "sitemenu|chat|order|copy,share,mark,pin,ads,popups,video,memory,hide,site,buttons,secure|menus|Menu of the site||LIST of the menu of the site",
+    "pagemenu|chat|order|newtab,split,peek,private,download,copylink,cleanlink,summarise,openimage,saveimage,copyimage,imagetext,searchimage,askimage,copy,ask,explain,search,back,forward,reload,askthis,hide,features,share,rest,inspect|menus|Right-click on a page||LIST of the right-click menu of pages",
+    "tabmenu|chat|order|address,duplicate,rename,pin,split,group,move,ungroup,mute,sleep,close,others,below|menus|Right-click on a tab||LIST of the menu of a tab",
+    "groupmenu|chat|order|color,rename,icon,new,chat,separate,duplicate,links,bookmark,close|menus|Right-click on a group||LIST of the menu of a group of tabs",
+    "stackmenu|chat|order|chat,separate,arrange,rename,close|menus|Right-click on tabs side by side||LIST of the menu of tabs side by side",
+    "card|chat|pick|=After a moment,now=At once,late=After a second,off=Never|tabs|Card of a tab|What it is and what can be done with it, when the mouse rests there|the card that shows when the mouse rests on a tab: now, late, off, or empty",
+    "cardset|chat|order|mark,split,chat|tabs|Buttons on that card||LIST of the buttons on that card",
+    "footset|chat|order|settings,bookmarks,extensions,apps|look|Buttons below the tabs||LIST of the buttons at the foot of the tabs",
+    "barshow|chat|pick|=When the mouse is there,always=Always|look|Show those buttons|The ones beside the address|when the buttons beside the address show: always, or empty for only while the mouse is on that bar",
+    "stackbar|chat|pick|=With their name on top,off=Only one above each page|tabs|Bar of pages shown together||off so that pages shown together have no bar on top with their name and Add, empty for one",
+    "pagecolor|chat|on||tabs|Bars take the color of their page|For pages shown together|off so that the bars above pages shown together don't take the color of their page",
+    "wobble|chat|num|0-100|tabs|Wobble while dragging|How much a tab or page sways as you move it|how much tabs and pages sway while they are dragged: 0 for not at all, usually 40, 100 for a lot",
+    "homeset|chat|words||tabs|||what an empty window shows, in its order, as names with commas between, or empty for search alone: search, clock, sites (used most), bookmarks (other cards there are a build, which adds to homeCards)",
+    "notes|chat|pick|=Bottom left,bottomright=Bottom right,topleft=Top left,topright=Top right|look|Notifications||corner of the page for notifications: bottomright, topleft, topright, or empty for bottom left",
+    "notetime|chat|pick|=Normal,short=Short,long=Long|look|How long they stay||how long notifications stay: short, long, or empty",
+    "search|chat|pick|google=Google,duckduckgo=DuckDuckGo,bing=Bing,kagi=Kagi||||duckduckgo, google, bing, kagi",
+    "start|chat|pick|=Your tabs from last time,empty=An empty window||||empty to start without the tabs of last time",
+    "autoplay|chat|pick|=As the page wants,quiet=Only without sound,block=Never by themselves|sites|Videos that start by themselves|For all websites. Single ones can differ, under Websites|videos that start by themselves: quiet for only without sound, block for never, empty for as the page wants",
+    "arrange|chat|pick|=By itself,row=Side by side,column=One below the other,grid=In a grid|tabs|Pages shown together|How they stand. A right-click on such tabs changes one of them|how pages that are shown together stand: row for all next to each other, column for one below the other, grid for squares, or empty",
+    "newtab|chat|pick|=At the end,next=Next to the one in front|tabs|New tabs open||next so that new tabs open next to the one in front, empty for the end",
+    "shortcuts|chat|words|||||words that search a site from the address box, as word=address with %s where the search goes, with spaces between: yt=https://www.youtube.com/results?search_query=%s; keep the ones that are there",
+    "settingsin|chat|pick|=In a tab,window=In a small window|look|Settings open||window so that the settings open in a small window over the page, empty for a tab of their own",
+    "lights|chat|pick|=Shown,off=Hidden|look|Window buttons|Hidden, ⌘W closes a tab, ⌘M puts the window away and ⌘Q quits|off to hide the red, yellow and green buttons of the window",
+    "menus|chat|pick|=The Mac’s,own=Drawn by the browser|look|Menus|The browser’s own follow its look, and features can restyle them|own for menus that the browser draws itself, so that they can have another look (CSS: .menu), empty for the Mac's",
+    "sleep|chat|words||tabs|||minutes until unused tabs sleep, or never",
+    "float|chat|on||tabs|||off so that videos stay in their tab",
+    "cookies|chat|on||privacy|||off so that cookie banners show, empty to hide them",
+    "popups|chat|on||privacy|||off so that pop-up windows aren't blocked, empty so that they are, which is the usual",
+    "grouping|chat|on||tabs|||off so that tabs opened from a link don't form a group with their page",
+    "translate|chat|on||privacy|||off so that translating isn't offered on pages in other languages",
+    "tongue|chat|words|||||the language that pages are translated to, as a code such as es or zh-CN, empty for that of the Mac",
+    "docks|own|words|||||", "saveto|own|words|||||", "saveask|own|words|||||", "updates|own|on|||||", "previews|own|words|||||", "topics|own|words|||||", "popsites|own|words|||||", "fillme|own|on|||||", "local|own|words|||||", "memory|own|on|||||", "unread|own|words|||||", "hello|own|words|||||", "savepw|own|on|||||", "keys|own|words|||||", "never|own|words|||||",
+    "model|own|words|||||", "effort|own|words|||||",
+]
+/// These have a place of their own among the settings. All others are kept by their name.
+fn set_apart(k: str) -> bool { k is "model" | "effort" | "search" | "look" | "side" | "bar" }
+fn set_line(k: str) -> Vec<str> { for s in SETS { let p = [x.clone() for x in s.split("|")]; if p.len() > 7 && p[0] == k { return p } }; [] }
+fn more_sets() -> Vec<str> { [k.clone() for k in [s.split("|")[0].clone() for s in SETS] if !set_apart(k)] }
+fn values_of(p: Vec<str>) -> Vec<str> { [v.split("=")[0].clone() for v in p[3].split(",")] }
+
+/// Whether the chat may give a setting this value. What concerns keys, services and passwords is left to the person.
+fn good_setting(k: str, v: str) -> bool {
+    let p = set_line(k)
+    if p.is_empty() || p[1] != "chat" { return false }
+    if v == "" { return k != "search" }
+    match p[2] {
+        "pick" => values_of(p).contains(v) || k == "bar" && v == "top"
+        "on" => v == "off"
+        "num" => { let ends = p[3].split("-"); in_reach(v, std.num.parse_u64(ends[0]) ?? 0, std.num.parse_u64(ends[1]) ?? 0) && (std.num.parse_u64(v) ?? 999_999) != 999_999 }
+        "colour" => v.len() == 7 && v.starts_with("#")
+        "order" => v.len() < 600 && !v.contains("<") && !v.contains("\"")
+        _ => match k { "sleep" => v == "never" || (std.num.parse_u64(v) ?? 0) > 0, "shortcuts" => v.len() < 4000 && !v.contains("<") && !v.contains("\""), "tongue" => v.len() <= 5 && v.len() >= 2 && !v.contains(" "), _ => v.len() < 200 && !v.contains("<") && !v.contains("\"") }
+    }
+}
+fn in_reach(v: str, least: u64, most: u64) -> bool { let n = std.num.parse_u64(v) ?? 0; n >= least && n <= most }
+/// The settings in the words of the chat's instructions.
+fn sets_told() -> str {
+    let out: Vec<str> = []
+    for s in SETS { let p = [x.clone() for x in s.split("|")]; if p[1] == "chat" { out.push("${p[0]}: ${if p[7].starts_with("LIST") { "${p[7][5..p[7].len()]} (${p[3].replace(",", ", ")})" } else { p[7].clone() }}") } }
+    "${std.text.join(out, "; ")}. Where a list of parts stands in brackets, the value names the ones that should come first, in their order, with - before one that should go away, and commas between; all others follow as they came: `-mute` only takes Mute away, `rename,-sleep` puts Rename first and takes Sleep away; keep what is set already when they want one thing more. Empty puts anything back to how it came"
+}
+/// What the chat should know of how they are now: only those that are different from how they came.
+fn Settings.changed(s: Settings) -> str { let out: Vec<str> = []; for l in SETS { let p = [x.clone() for x in l.split("|")]; if p[1] == "chat" && !set_apart(p[0]) { let v = s.more.get_cloned(p[0]) ?? ""; if v != "" { out.push(", ${p[0]} ${quoted(v)}") } } }; std.text.join(out, "") }
+/// For Settings: the ones a page draws by itself, and the parts of each list.
+fn sets_for_face() -> str { let out: Vec<str> = []; for s in SETS { let p = [x.clone() for x in s.split("|")]; if p[1] == "chat" { out.push("{\"k\":${quoted(p[0])},\"kind\":${quoted(p[2])},\"of\":${quoted(p[3])},\"page\":${quoted(p[4])},\"label\":${quoted(p[5])},\"about\":${quoted(p[6])}}") } }; "[${std.text.join(out, ",")}]" }
+
+test "all that can be set is in one list" {
+    for s in SETS { assert s.split("|").len() == 8; assert s.split("|")[1] is "chat" | "own" }
+    assert good_setting("look", "dark") && !good_setting("look", "pink") && good_setting("glass", "40") && !good_setting("glass", "140") && !good_setting("glass", "much")
+    assert good_setting("tabs", "top") && good_setting("tabmenu", "rename,-sleep") && good_setting("bar", "top") && good_setting("float", "off") && !good_setting("float", "on")
+    assert !good_setting("keys", "{}") && !good_setting("savepw", "off") && !good_setting("local", "on") && !good_setting("nothing", "") && !good_setting("search", "") && good_setting("accent", "")
+    assert sets_told().contains("tabmenu: of the menu of a tab (address, duplicate") && !sets_told().contains("savepw")
+    assert more_sets().contains("barset") && !more_sets().contains("look")
+}

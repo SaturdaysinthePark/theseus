@@ -27,3 +27,7 @@ SOFTWARE.
 ## Block lists
 
 Theseus fetches EasyList and EasyPrivacy (https://easylist.to) and the EasyList Cookie List (https://secure.fanboy.co.nz) while it runs. They are the work of the EasyList authors, under the Creative Commons Attribution-ShareAlike 3.0 and Attribution 3.0 licences, and aren't part of this program.
+
+## The icon
+
+Its background is a detail of a painting by J. M. W. Turner (1775–1851), which is in the public domain.

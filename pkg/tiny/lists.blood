@@ -1,0 +1,214 @@
+/// The lists that tell of ads and trackers (EasyList and its kin) as the rules that WebKit understands: what to hide first, then what to stop,
+/// then what the list lets through, then the sites that the person freed. The lists come from others, so nothing in them is taken on trust: a
+/// line that says something these rules can't say exactly is left out. A helper, which is this same program, does it and is gone.
+namespace tiny
+
+struct Rules { json: str = "[]", links: str = "", pops: str = "" }
+
+fn is_plain(c: u8) -> bool { c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 46 || c == 45 }
+/// A host in small letters, with nothing odd in it.
+fn is_plain_host(h: str) -> bool {
+    let n = h.len()
+    if n < 4 || !h.contains(".") || h.byte(0) == 46 || h.byte(0) == 45 || h.byte(n - 1) == 46 { return false }
+    for i in 0..n { if !is_plain(h.byte(i)) { return false } }
+    true
+}
+/// Signs that mean something in a pattern get a backslash before them, twice, as it stands inside of quotes.
+fn put_plain(mut to: str, s: str) {
+    let from = 0u64
+    for i in 0..s.len() {
+        if s.byte(i) is 46 | 63 | 43 | 40 | 41 | 91 | 93 | 123 | 125 | 36 { to.push(s[from..i]); to.push("\\\\"); from = i }
+    }
+    to.push(s[from..s.len()])
+}
+/// As it stands inside of quotes.
+fn put_quoted(mut to: str, s: str) {
+    let from = 0u64
+    for i in 0..s.len() { if s.byte(i) is 34 | 92 { to.push(s[from..i]); to.push("\\"); from = i } }
+    to.push(s[from..s.len()])
+}
+fn site_list(hosts: Vec<str>) -> str { std.text.join([("\"*$h\"") for h in hosts], ",") }
+
+const PLAIN_KINDS: [str; 12] = ["script", "image", "stylesheet", "font", "media", "xmlhttprequest", "websocket", "ping", "subdocument", "other", "third-party", "popup"]
+/// What a list lets through may have signs for anything (`*`) and for an end (`^`) within, as the wide rule that it softens is in force. Without
+/// it that would stop what the list means to leave alone, such as the script with which a site asks about cookies.
+fn let_through(l: str, how: str) -> str {
+    let n = 0u64
+    while n < l.len() && is_plain(l.byte(n)) { n += 1 }
+    if !is_plain_host(l[0..n]) || n == l.len() || !(l.byte(n) is 47 | 94 | 42) { return "" }
+    let own = false
+    let sites: Vec<str> = []
+    let not: Vec<str> = []
+    if how != "" {
+        for o in how.split(",") {
+            if PLAIN_KINDS.any({ k => k == o }) { continue }
+            if o == "~third-party" { own = true; continue }
+            if !o.starts_with("domain=") { return "" }
+            let yes: Vec<str> = []
+            let names = o[7..o.len()].clone()
+            for x in names.split("|") {
+                let no = x.starts_with("~")
+                let h = if no { x[1..x.len()].clone() } else { x.clone() }
+                if !is_plain_host(h) { return "" }
+                if no { not.push(h) } else { yes.push(h) }
+            }
+            if !yes.is_empty() && !not.is_empty() { return "" }
+            if !yes.is_empty() { sites = yes }
+        }
+    }
+    let t = "\"url-filter\":\"^https?://([^/]+\\\\.)?"
+    put_plain(mut t, l[0..n])
+    if l.byte(n) == 47 { t.push("(:[0-9]+)?") }
+    let end = l.len()
+    while end > n && l.byte(end - 1) == 42 { end -= 1 }
+    for i in n..end {
+        let c = l.byte(i)
+        if c > 126 || c < 33 || c is 124 | 34 | 92 { return "" }
+        if c == 42 { t.push(".*") }
+        else if c == 94 { if i == n { t.push("[:/]") } else if i + 1 < end { t.push("[^a-zA-Z0-9_.%-]") } }
+        else { put_plain(mut t, l[i..i + 1]) }
+    }
+    t.push("\"")
+    if own { t.push(",\"load-type\":[\"first-party\"]") }
+    if !sites.is_empty() { t.push(",\"if-domain\":[${site_list(sites)}]") } else if !not.is_empty() { t.push(",\"unless-domain\":[${site_list(not)}]") }
+    t
+}
+/// What the kinds of a list are called here.
+fn kind_of(o: str) -> str { match o { "script" | "image" | "font" | "media" => o.clone(), "stylesheet" => "style-sheet", "xmlhttprequest" | "websocket" | "ping" | "other" => "raw", "subdocument" => "document", _ => "" } }
+/// `||host^`, `||host/path` and their options. Empty when it asks for something that these rules can't say exactly.
+fn trigger_of(line: str, allow: bool) -> str {
+    if !line.starts_with("||") { return "" }
+    let at = line.rfind("$") ?? line.len()
+    let how = if at < line.len() { line[at + 1..line.len()].clone() } else { "" }
+    let l = if at < 2 { "" } else { line[2..at].clone() }
+    if allow { return let_through(l, how) }
+    let end = l.ends_with("^")
+    let n = if end { l.len() - 1 } else { l.len() }
+    let slash = n
+    for i in 0..n {
+        let c = l.byte(i)
+        if c is 42 | 94 | 124 | 34 | 92 | 32 || c > 126 { return "" }
+        if c == 47 && slash == n { slash = i }
+    }
+    if !is_plain_host(l[0..slash]) || slash == n && !end { return "" }
+    let types: Vec<str> = []
+    let sites: Vec<str> = []
+    let others = false
+    if how != "" {
+        for o in how.split(",") {
+            if o == "third-party" { others = true; continue }
+            if o == "popup" { continue }
+            let k = kind_of(o)
+            if k != "" { if !types.contains(k) { types.push(k) }; continue }
+            if !o.starts_with("domain=") { return "" }
+            let names = o[7..o.len()].clone()
+            sites = names.split("|")
+            if sites.any({ h => !is_plain_host(h) }) { return "" }
+        }
+    }
+    let t = "\"url-filter\":\"^https?://([^/]+\\\\.)?"
+    put_plain(mut t, l[0..slash])
+    if slash < n { t.push("(:[0-9]+)?"); put_plain(mut t, l[slash..n]) } else { t.push("[:/]") }
+    t.push("\"")
+    // Without "third-party" a rule holds on the site itself too, but never for a page that somebody opens.
+    if others { t.push(",\"load-type\":[\"third-party\"]") } else if types.is_empty() { types = ["image", "style-sheet", "script", "font", "raw", "svg-document", "media"] }
+    if !types.is_empty() { t.push(",\"resource-type\":[\"${std.text.join(types, "\",\"")}\"]") }
+    if !sites.is_empty() { t.push(",\"if-domain\":[${site_list(sites)}]") }
+    t
+}
+/// Signs in a list that only other blockers know.
+fn beyond_us(what: str) -> bool { [":-abp", ":has-text", "+js(", ":style(", ":remove"].any({ x => what.contains(x) }) }
+
+const NOTHING: str = "\"action\":{\"type\":\"ignore-previous-rules\"}}"
+const MOST_RULES: u64 = 149_000
+fn rules_from(text: str, free: Vec<str>, name: str) -> Rules {
+    let lines = if text.contains("\r") { text.replace("\r", "\n").split("\n") } else { text.split("\n") }
+    let kept: Set<str> = Set.new()
+    for l in lines { if l.contains("#@#") && counts(l) { let at = l.find("#@#") ?? continue; let _ = kept.insert(l[at + 3..l.len()].clone()) } }
+    let hide: Vec<str> = []
+    let links: Vec<str> = []
+    let bare: Vec<str> = []
+    let here: Vec<str> = []
+    let stop: Vec<str> = []
+    let through: Vec<str> = []
+    let pops: Vec<str> = []
+    for l in lines {
+        if !counts(l) { continue }
+        // The windows that it knows are looked up at once when a page wants to open one, so they lie ready by themselves.
+        let hides = l.contains("##")
+        if !hides && l.contains("popup") { pops.push(l.clone()) }
+        if l.contains("#@#") || l.contains("#?#") || l.contains("#$$#") { continue }
+        if hides {
+            let at = l.find("##") ?? continue
+            let what = l[at + 2..l.len()].clone()
+            if kept.contains(what) || beyond_us(what) || !is_clean(what) { continue }
+            if at == 0 { if what.starts_with("a[") || what.starts_with("[href") { links.push(what) } else { hide.push(what) }; continue }
+            let where_ = l[0..at].clone()
+            let hosts = where_.split(",")
+            if hosts.any({ h => !is_plain_host(h) }) { continue }
+            let r = "{\"trigger\":{\"url-filter\":\".*\",\"if-domain\":[${site_list(hosts)}]},\"action\":{\"type\":\"css-display-none\",\"selector\":\""
+            put_quoted(mut r, what)
+            r.push("\"}}")
+            here.push(r)
+            continue
+        }
+        let allow = l.starts_with("@@")
+        let rule = if allow { l[2..l.len()].clone() } else { l.clone() }
+        if allow && rule.starts_with("||") && (rule.ends_with("^$$generichide") || rule.ends_with("^$$elemhide") || rule.ends_with("^$$document")) {
+            let after = rule[2..rule.len()].clone()
+            let h = after[0..after.find("^") ?? after.len()].clone()
+            if is_plain_host(h) { let r = "{\"trigger\":{\"url-filter\":\".*\",\"if-domain\":[\"*$h\"]},$NOTHING"; if rule.ends_with("$$document") { through.push(r) } else { bare.push(r) } }
+            continue
+        }
+        let t = trigger_of(rule, allow)
+        if t != "" { if allow { through.push("{\"trigger\":{$t},$NOTHING") } else { stop.push("{\"trigger\":{$t},\"action\":{\"type\":\"block\"}}") } }
+    }
+    if !links.is_empty() { hide.push(".theseus-hides-$name") }
+    let all: Vec<str> = []
+    let i = 0u64
+    while i < hide.len() {
+        let r = "{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"css-display-none\",\"selector\":\""
+        for k in i..std.num.min(i + 300, hide.len()) { if k > i { r.push(",") }; put_quoted(mut r, hide[k]) }
+        r.push("\"}}")
+        all.push(r)
+        i += 300
+    }
+    for part in [bare, here, stop, through] { for r in part { if all.len() < MOST_RULES { all.push(r.clone()) } } }
+    if !free.is_empty() { all.push("{\"trigger\":{\"url-filter\":\".*\",\"if-domain\":[${site_list(free)}]},$NOTHING") }
+    Rules { json: "[${std.text.join(all, ",")}]", links: std.text.join(links, ","), pops: std.text.join(pops, "\n") }
+}
+/// Neither a remark nor the head of the list, and long enough to say something.
+fn counts(l: str) -> bool { l.len() > 3 && !l.starts_with("!") && !l.starts_with("[") }
+/// One stray sign that no text has would make WebKit refuse the list as a whole.
+fn is_clean(s: str) -> bool { for i in 0..s.len() { if s.byte(i) < 32 { return false } }; true }
+
+/// `--make-list mark file freed`: reads the list, makes the rules, and has WebKit put them away under that mark.
+/// `--say-rules name file freed` only says them, for tests.
+fn make_list(args: Vec<str>) -> u8 needs { Web, std.sys.Fs, std.sys.Stdio } {
+    let file = args[2].clone()
+    let free = if args[3] == "" { [] } else { args[3].split(",") }
+    let text = std.sys.Fs.read_text(file) ?? ""
+    let say_only = args[0] == "--say-rules"
+    let r = rules_from(text, free, if say_only { args[1].clone() } else { args[1].split("-").get(1) ?? "" })
+    if say_only { let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${r.json}\n${r.links}\n${r.pops}")); return 0 }
+    if r.links == "" { let _ = try std.sys.Fs.remove("$file.links") } else { let _ = try std.sys.write_text("$file.links", r.links) }
+    let _ = try std.sys.write_text("$file.pops", r.pops)
+    let _ = try std.sys.write_text("$file.rules", r.json)
+    let code = provide { std.mem.Arena } { Web.compile(std.ffi.CStr.from_str(args[1]) ?? return 1, std.ffi.CStr.from_str("$file.rules") ?? return 1) }
+    let _ = try std.sys.Fs.remove("$file.rules")
+    if code == 0 { 0 } else { 1 }
+}
+
+test "what a list says becomes a rule, or nothing" {
+    assert trigger_of("||ads.example^$$third-party", false) == "\"url-filter\":\"^https?://([^/]+\\\\.)?ads\\\\.example[:/]\",\"load-type\":[\"third-party\"]"
+    assert trigger_of("||a.example/x?y=1$$image,domain=b.example|c.example", false) == "\"url-filter\":\"^https?://([^/]+\\\\.)?a\\\\.example(:[0-9]+)?/x\\\\?y=1\",\"resource-type\":[\"image\"],\"if-domain\":[\"*b.example\",\"*c.example\"]"
+    for no in ["ads.example", "||ads.example", "||Ads.example^", "||a.example/*x", "||a.example^$$csp=x", "||a.example/ä", "||a.example/\"x", "||^", "||", "||a.example^$$domain=~b.example"] { assert trigger_of(no, false) == "" }
+    assert trigger_of("||a.example/x*y^z^*", true) == "\"url-filter\":\"^https?://([^/]+\\\\.)?a\\\\.example(:[0-9]+)?/x.*y[^a-zA-Z0-9_.%-]z\""
+    assert trigger_of("||a.example^$$script,domain=~b.example|c.example", true) == ""
+}
+test "a list as a whole" {
+    let r = rules_from("[Adblock]\n! remark\n##.ad\n##a[href=\"x\"]\n#@#.kept\n##.kept\nb.example##.x\"y\n||c.example^\r\n@@||d.example^$$generichide\n||e.example^$$popup\n##.z:has-text(a)\n##.tab\there", ["f.example"], "ads")
+    assert r.json.starts_with("[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"css-display-none\",\"selector\":\".ad,.theseus-hides-ads\"}}")
+    assert r.links == "a[href=\"x\"]" && r.pops == "||e.example^$$popup"
+    assert r.json.contains(".x\\\"y") && r.json.contains("*d.example") && r.json.contains("c\\\\.example") && !r.json.contains("kept") && !r.json.contains("has-text") && !r.json.contains(".tab") && r.json.ends_with("\"*f.example\"]},\"action\":{\"type\":\"ignore-previous-rules\"}}]")
+}

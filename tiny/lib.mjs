@@ -12,7 +12,9 @@ export function open(args = [], { data, env = {}, hello = false } = {}) {
     // All answers so far.
     heard: () => all,
     // Which view has the keyboard: 1 is the interface.
-    holds: async () => { out = ''; line({ do: 'holds' }); return read(/^answer ([^\n]*)$/m); },
+    holds: () => turn = turn.then(async () => { out = ''; line({ do: 'holds' }); return read(/^answer ([^\n]*)$/m); }),
+    // The whole window as it looks: the colours at some points, and a picture of it when a file is named.
+    whole: (at = [], v = '') => turn = turn.then(async () => { out = ''; line({ do: 'whole', at, v }); return read(/^answer ([^\n]*)$/m, 15000); }),
     // How solid the window is at a point, 0 to 255.
     solid: async (x, y) => { out = ''; line({ do: 'solid', x, y }); return read(/^answer ([^\n]*)$/m); },
     until: async (f, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end && !gone;) { const s = await w.state(); if (f(s)) return s; await sleep(80); } return null; }, say: text => line({ do: 'js', id: 1, v: `send(${JSON.stringify(text)})` }),

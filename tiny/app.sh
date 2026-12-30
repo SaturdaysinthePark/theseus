@@ -1,7 +1,7 @@
 #!/bin/bash
 # Puts the small Theseus together: tiny/app.sh [name] [bundle id]. Signed for this Mac only, or with SIGN="Developer ID Application: …" for every Mac.
 set -eu; cd "$(dirname "$0")/.."; version=$(cat tiny/version); name=${1:-Theseus Tiny}; id=${2:-local.theseus.tiny}; app="out/$name.app"; new="out/new-tiny/$name.app"; rm -rf out/new-tiny; mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
-# out/tiny comes from: blood build tiny.main --opt z --lto full -o out/tiny. A fifth smaller than without, and just as fast.
+# out/tiny comes from tiny/build.sh, small (--opt z) and as one piece (--lto full). A fifth smaller than without, and just as fast.
 cp out/tiny "$new/Contents/MacOS/tiny"; cp tiny/face.html tiny/private.js tiny/gather.js tiny/room.js tiny/CREDITS.md LICENSE "$new/Contents/Resources/"; cp -R tiny/builtin "$new/Contents/Resources/"; cp tiny/icon/Theseus.icns "$new/Contents/Resources/"
 cat > "$new/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

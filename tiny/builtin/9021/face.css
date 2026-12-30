@@ -1,4 +1,4 @@
-#extbtn{width:28px;height:28px;flex:none;align-self:flex-start;display:grid;place-items:center;color:var(--dim)}
+#extbtn{width:28px;height:28px;flex:none;align-self:flex-end;margin-bottom:8px;display:grid;place-items:center;color:var(--dim)}
 #extbtn[hidden]{display:none}
 #extbtn:hover{background:var(--soft);color:var(--ink)}
-.folded #extbtn{align-self:center}
+.folded #extbtn{align-self:center;margin-bottom:0}

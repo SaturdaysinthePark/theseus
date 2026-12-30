@@ -12,6 +12,19 @@ struct Hit { url: str, title: str, bit: str, day: u64, score: u64 }
 /// A search that goes on a little at a time, so that typing never waits for it.
 struct Recall { tag: str, words: Vec<str>, next: u64, hits: Vec<Hit> = [], face: bool = true, need: u64 = 0 }
 
+/// Writes a file as a whole or not at all, so that one that is cut off never takes the place of a good one.
+fn safely(path: str, text: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.write_atomic(path, std.bytes.of_str(text))).is_ok() }
+fn Tiny.was_kept(mut b: Tiny, ok: bool) { if !ok { b.unsaved = true } }
+/// When the disk is full or closed to us, that is said, now and then, and it is tried again until it works.
+fn Tiny.mend_unsaved(mut b: Tiny, now: u64) needs { Web, std.sys.Fs } {
+    if !b.unsaved { return }
+    b.unsaved = false
+    b.keep_settings()
+    b.keep_builtins()
+    if b.unsaved && (b.unsaved_told == 0 || now > b.unsaved_told + 600_000_000_000) { b.unsaved_told = now; say("{\"do\":\"note\",\"title\":\"Your changes can’t be saved right now\",\"text\":\"Is the disk full? It’s tried again until it works\"}") }
+    if !b.unsaved { b.unsaved_told = 0 }
+}
+
 /// The key of this browser. Made once, in a file that only this person's account can read.
 fn find_key(data: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Random } {
     let at = "$data/key"
@@ -73,10 +86,9 @@ fn past_from(text: str) -> Vec<str> { [l.clone() for l in text.split("\n") if l 
 fn Tiny.keep_past(mut b: Tiny, now: u64) needs { std.sys.Fs, std.sys.Random } {
     if !b.past_new || b.past.len() > 8000 && now < b.past_at + 30_000_000_000 { return }
     b.past_at = now
-    b.past_new = false
     if b.past.len() > 60_000 { let some: Vec<str> = []; for i in b.past.len() - 50_000..b.past.len() { some.push(b.past[i].clone()) }; b.past = some }
     let all = std.text.join(b.past, "\n")
-    let _ = keep_sealed(b.data, b.seal, "history", all)
+    if keep_sealed(b.data, b.seal, "history", all) { b.past_new = false } else { b.unsaved = true }
 }
 
 /// An address without what doesn't tell pages apart: how it is fetched, the www, the part after #, a slash at the end.
@@ -358,18 +370,18 @@ fn Tiny.asked_privately(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs,
 }
 /// Places for the address box, those that were visited most first. Without words, one for each site.
 fn Tiny.places(b: Tiny, words: str, most: u64) -> str {
-    let want = std.text.lower(words)
+    let want = typed_words(words)
     let seen: Vec<(str, str, u32)> = []
     let i = b.past.len()
     let looked = 0u32
-    while i > 0 && looked < (if want == "" { 500u32 } else { 60u32 }) {
+    while i > 0 && looked < (if want.is_empty() { 500u32 } else { 200u32 }) {
         i -= 1
-        if want != "" && !std.text.lower(b.past[i]).contains(want) { continue }
+        if !visit_has(b.past[i], want) { continue }
         looked += 1
         let p = std.json.Value.parse(b.past[i]) ?? continue
         let u = text_of(p, "url")
         let h = host_of(u)
-        if seen.find_index({ s => s.0 == u || want == "" && host_of(s.0) == h }) is .Some(k) { seen[k].2 += 1 } else { seen.push((u, text_of(p, "title"), 1)) }
+        if seen.find_index({ s => s.0 == u || want.is_empty() && host_of(s.0) == h }) is .Some(k) { seen[k].2 += 1 } else { seen.push((u, text_of(p, "title"), 1)) }
     }
     seen.sort_by({ x, y => y.2.cmp(x.2) })
     seen.truncate(most)

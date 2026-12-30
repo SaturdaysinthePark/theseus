@@ -1,0 +1,42 @@
+/// Nonsense for everything that takes text from outside: from pages, models, lists, files and old versions of ourselves. Whatever comes,
+/// the browser must go on: a slice in the middle of a letter, or a sum that is too large, would end it. `blood test pkg/tiny -k nonsense --seeds 200`
+namespace tiny
+
+const BITS: [str; 64] = ["", " ", "a", "Z", "0", "9", "é", "ß", "漢字", "😀", "👨‍👩‍👧", "\u{301}", "\u{0}", "\u{7f}", "\n", "\r", "\t", "\"", "'", "\\", "/", "//", "://", "https://", "http", "?", "#", "&", "=", "%", "%zz", "@", "@@", "||", "|", "^", "$$", "##", "#@#", "domain=", "~", ",", ":", ";", ".", "..", "-", "_", "*", "(", ")", "[", "]", "{", "}", "<", ">", "<<<file ", ">>>file", "</script>", "18446744073709551615", "-1", "1e999", "theseus://app/"]
+struct Odd { x: u64 }
+fn Odd.next(mut o: Odd, n: u64) -> u64 { o.x = o.x ^ (o.x << 13); o.x = o.x ^ (o.x >> 7); o.x = o.x ^ (o.x << 17); o.x % n }
+fn Odd.text(mut o: Odd) -> str { let s = ""; for _ in 0..o.next(14) { s.push(BITS[o.next(64)]) }; s }
+fn Odd.value(mut o: Odd, deep: u32) -> str {
+    match o.next(if deep > 3 { 5 } else { 8 }) {
+        0 => "null", 1 => "true", 2 => (["0", "7", "-3", "1e308", "4294967296", "18446744073709551616", "0.5"])[o.next(7)].clone(), 3 => quoted(o.text()), 4 => quoted((["https://a.example/x", "pinned", "url", "x"])[o.next(4)])
+        5 => { let l: Vec<str> = []; for _ in 0..o.next(5) { l.push(o.value(deep + 1)) }; "[${std.text.join(l, ",")}]" }
+        _ => { let l: Vec<str> = []; for _ in 0..o.next(7) { l.push("${quoted(KEYS_[o.next(36)])}:${o.value(deep + 1)}") }; "{${std.text.join(l, ",")}}" }
+    }
+}
+const KEYS_: [str; 36] = ["id", "name", "url", "title", "sidebar", "containers", "spaces", "items", "topAppsContainerIDs", "newContainerIDs", "childrenIds", "data", "tab", "savedURL", "roots", "bookmark_bar", "children", "type", "own", "off", "sets", "apps", "builtin", "feature", "topic", "under", "log", "text", "kind", "do", "v", "n", "list", "room", "can", "made"]
+
+test "nonsense as text" (seed: u64) {
+    let o = Odd { x: seed * 7919 + 88172645463325252 }
+    for _ in 0..300 {
+        let (a, b) = (o.text(), o.text())
+        let sum = place_for(a).len() + host_of(a).len() + place_in(a).len() + bare_address(a).len() + plain_name(a).len() + plain_host(a).len() + plain_topic(a).len() + slash_name(a).len() + bad_slash(a).len() + setup_name_from(a).len() + last_words(a).len() + outcome(a).len() + outline(a).len() + told_why(a).len() + said_so_far(a).len() + tame(a).len() + piece_name(a).len() + file_names(a).len() + progress(a).len()
+        sum += trigger_of(a, true).len() + trigger_of("||$a", false).len() + let_through(a, b).len() + rules_from("$a\n||$b\n$a##$b\n@@||$a^$$document", [b.clone()], "ads").json.len() + read_docks(a).len() + stems(a).len() + words_in(a).len() + ids_made(a).len() + files_in(a).0.len()
+        sum += bit_of(a, std.text.lower(a), words_in(b)).len() + parts_for(a, b, 40).len() + times_in(a, "a") + read_page(a, b).url.len()
+        for k in ["round", "accent", "tabs", "sleep", "shortcuts", "tongue", "homeset", "glass", b.clone()] { if good_setting(k, a) { sum += 1 } }
+        if is_host(a) || grave(a) || too_private(a) || is_plain_word(a) || is_plain_host(a) || names_site(a, b) || wants_all(a) || sounds_like_page(a, true) || is_object(a) || is_meant(a, b, 5.0) || app_in(a) != 0 || feature_and(a).0 != 0 || in_reach(a, 0, 9) { sum += 1 }
+        assert sum < 100_000_000
+    }
+}
+test "nonsense as data" (seed: u64) {
+    let o = Odd { x: seed * 104729 + 362436069362436069 }
+    for _ in 0..200 {
+        let t = o.value(0)
+        let v = std.json.Value.parse(t) ?? std.json.Value.Null
+        let sum = arc_places(t).len() + marks_of(t).len() + read_setup(v).told().len() + free_ones(list_in(v)).len() + read_threads(t).len() + read_slashes(t).len() + read_places(t).len() + parts_of(t).len() + past_from(t).len() + list_of(v, "own").len() + strings_of(v, "can").len() + read_icons(t, [t.clone()]).len() + pointing(t, true).len() + played(v).len() + said_value(v).len() + colour(v, "v").len() + joined(t, o.value(0)).len()
+        // What was said must be readable again.
+        assert (try std.json.Value.parse(arc_places(t))).is_ok()
+        assert (try std.json.Value.parse(marks_of(t))).is_ok()
+        if object_in(o.text()) is .Some(x) { sum += x.len() }
+        assert sum < 100_000_000
+    }
+}

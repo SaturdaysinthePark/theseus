@@ -1,0 +1,71 @@
+/// What other browsers kept, read out of their own files: Arc's sidebar, and the bookmarks of Chrome and its kin. Those files are other people's
+/// making and may be broken or enormous, so they are read in a helper that is gone afterwards: `--read-arc` and `--read-marks` take the file at
+/// their standard input and say the places. Nothing of it is ever put on disk.
+namespace tiny
+
+const MOST_PLACES: u64 = 5000
+fn kids_of(v: std.json.Value, key: str) -> Vec<std.json.Value> { list_in(v.get(key) ?? std.json.Value.Null) }
+fn is_web(u: str) -> bool { u.starts_with("http") }
+
+struct Arc { items: Map<str, std.json.Value> = Map.new(), seen: Set<str> = Set.new(), out: Vec<str> = [], space: str = "", fav: bool = false }
+/// One thing of the sidebar and all that lies in it: a tab that was kept, or a folder.
+fn Arc.go(mut a: Arc, id: str, folder: str, deep: u32) {
+    if deep > 64 || a.out.len() > MOST_PLACES || !a.seen.insert(id.clone()) { return }
+    let x = a.items.get_cloned(id) ?? return
+    let own = text_of(x, "title")
+    let tab = (x.get("data") ?? std.json.Value.Null).get("tab") ?? std.json.Value.Null
+    let url = text_of(tab, "savedURL")
+    if is_web(url) { a.out.push("{\"url\":${quoted(url)},\"title\":${quoted(if own != "" { own.clone() } else { text_of(tab, "savedTitle") })},\"folder\":${quoted(if folder != "" { folder.clone() } else { a.space.clone() })},\"space\":${quoted(a.space)},\"own\":${quoted(own)},\"fav\":${a.fav}}") }
+    let name = if own != "" { own } else { folder.clone() }
+    for k in strings_of(x, "childrenIds") { a.go(k, name, deep + 1) }
+}
+/// Favorites first, then what is pinned in each space, under the name of the space.
+fn arc_places(text: str) -> str {
+    let top = std.json.Value.parse(text) ?? return "[]"
+    let boxes = kids_of(top.get("sidebar") ?? std.json.Value.Null, "containers")
+    let at = boxes.find_index({ c => c.get_view("spaces").is_some() }) ?? return "[]"
+    let a = Arc {}
+    for x in kids_of(boxes[at], "items") { let id = text_of(x, "id"); if id != "" { a.items.insert(id, x.clone()) } }
+    a.fav = true
+    for r in strings_of(boxes[at], "topAppsContainerIDs") { a.go(r, "", 0) }
+    a.fav = false
+    for s in kids_of(boxes[at], "spaces") {
+        let l = if s.get_view("newContainerIDs").is_some() { kids_of(s, "newContainerIDs") } else { kids_of(s, "containerIDs") }
+        a.space = text_of(s, "title")
+        for i in 1..l.len() { if (l[i - 1].as_str() ?? "") == "pinned" || l[i - 1].get_view("pinned").is_some() { if l[i].as_str() is .Some(id) { let start = id.clone(); a.go(start, "", 0) } } }
+    }
+    "[${std.text.join(a.out, ",")}]"
+}
+
+fn marks_in(kids: Vec<std.json.Value>, folder: str, mut to: Vec<str>, deep: u32) {
+    if deep > 20 { return }
+    for k in kids {
+        if to.len() > MOST_PLACES { return }
+        let url = text_of(k, "url")
+        if text_of(k, "type") == "url" && is_web(url) { to.push("{\"url\":${quoted(url)},\"title\":${quoted(text_of(k, "name"))},\"folder\":${quoted(folder)}}") }
+        else if k.get_view("children").is_some() { marks_in(kids_of(k, "children"), text_of(k, "name"), mut to, deep + 1) }
+    }
+}
+fn marks_of(text: str) -> str {
+    let roots = (std.json.Value.parse(text) ?? return "[]").get("roots") ?? return "[]"
+    let out: Vec<str> = []
+    for r in ["bookmark_bar", "other", "synced"] { marks_in(kids_of(roots.get(r) ?? std.json.Value.Null, "children"), "", mut out, 0) }
+    "[${std.text.join(out, ",")}]"
+}
+fn say_places(kind: str) -> u8 needs { std.sys.Stdio } {
+    let all = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut all) ?? 0) > 0 { if all.len() > 200_000_000 { return 1 } }
+    let text = all.to_str() ?? return 1
+    let _ = try std.sys.Stdio.write_out(std.bytes.of_str(if kind == "--read-arc" { arc_places(text) } else { marks_of(text) }))
+    0
+}
+
+test "the sidebar of Arc" {
+    let one = "{\"sidebar\":{\"containers\":[{\"global\":{}},{\"spaces\":[\"s\",{\"id\":\"s\",\"title\":\"Work\",\"newContainerIDs\":[{\"pinned\":{}},\"P\",{\"unpinned\":{}},\"U\"]}],\"topAppsContainerIDs\":[{\"default\":true},\"T\"],\"items\":[\"T\",{\"id\":\"T\",\"childrenIds\":[\"a\"]},{\"id\":\"P\",\"childrenIds\":[\"f\",\"P\"]},{\"id\":\"f\",\"title\":\"Folder\",\"childrenIds\":[\"b\"]},{\"id\":\"a\",\"data\":{\"tab\":{\"savedURL\":\"https://a.example/\",\"savedTitle\":\"A\"}}},{\"id\":\"b\",\"title\":\"Mine\",\"data\":{\"tab\":{\"savedURL\":\"https://b.example/\",\"savedTitle\":\"B\"}}},{\"id\":\"U\",\"data\":{\"tab\":{\"savedURL\":\"https://no.example/\"}}}]}]}}"
+    assert arc_places(one) == "[{\"url\":\"https://a.example/\",\"title\":\"A\",\"folder\":\"\",\"space\":\"\",\"own\":\"\",\"fav\":true},{\"url\":\"https://b.example/\",\"title\":\"Mine\",\"folder\":\"Folder\",\"space\":\"Work\",\"own\":\"Mine\",\"fav\":false}]"
+    for no in ["", "{", "[]", "{\"sidebar\":\"x\"}", "{\"sidebar\":{\"containers\":{\"spaces\":1}}}", "{\"sidebar\":{\"containers\":[{\"spaces\":\"x\",\"items\":7}]}}"] { assert arc_places(no) == "[]" }
+}
+test "bookmarks in folders" {
+    assert marks_of("{\"roots\":{\"bookmark_bar\":{\"children\":[{\"type\":\"url\",\"name\":\"M\",\"url\":\"https://m.example/\"},7,{\"type\":\"folder\",\"name\":\"Deep\",\"children\":[{\"type\":\"url\",\"name\":\"I\",\"url\":\"https://i.example/\"},{\"type\":\"url\",\"url\":\"javascript:x\"}]}]},\"other\":3}}") == "[{\"url\":\"https://m.example/\",\"title\":\"M\",\"folder\":\"\"},{\"url\":\"https://i.example/\",\"title\":\"I\",\"folder\":\"Deep\"}]"
+    assert marks_of("{\"roots\":[]}") == "[]"
+}
