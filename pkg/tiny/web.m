@@ -12,6 +12,8 @@
 #import <libproc.h>
 #import <mach/mach_time.h>
 #import <sys/sysctl.h>
+#import <sys/mman.h>
+#import <compression.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -466,7 +468,7 @@ static BOOL shieldsUp; static NSMutableArray *held_; static void shieldUp(void) 
 #include "update.h"
 #include "desks.h"
 // A world of its own beside the interface, for what features may not see.
-static void privateWorld(WKUserContentController *c) { alone = [WKContentWorld worldWithName:@"theseus-private"]; NSString *f = [[NSString stringWithUTF8String:getenv("TINY_FACE") && trying() ? getenv("TINY_FACE") : [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"face.html"].UTF8String] stringByDeletingLastPathComponent], *s = [NSString stringWithContentsOfFile:[f stringByAppendingPathComponent:@"private.js"] encoding:NSUTF8StringEncoding error:nil]; [c addScriptMessageHandler:web contentWorld:alone name:@"private"]; if (s) [c addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithFormat:@"const STRICT=%@;%@", trying() && !getenv("TINY_HANDS") ? @"false" : @"true", s] injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:alone]]; }
+static void privateWorld(WKUserContentController *c) { alone = [WKContentWorld worldWithName:@"theseus-private"]; NSString *s = shippedText(@"private.js"); [c addScriptMessageHandler:web contentWorld:alone name:@"private"]; if (s) [c addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithFormat:@"const STRICT=%@;%@", trying() && !getenv("TINY_HANDS") ? @"false" : @"true", s] injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:alone]]; }
 static void noToast(void) { TinyNote *n = (id)toast; toast = nil; if (n) noteGone(n); }
 // The Mac's store for these lists is shared, and now and then busy. So it is tried again before anybody is told, and what was blocked stays blocked.
 static NSString *adsWanted; static void blockAds(NSString *rules, int tries) { adsWanted = rules; [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:@"ads" encodedContentRuleList:rules completionHandler:^(WKContentRuleList *l, NSError *e) { if (adsWanted != rules) return; if (!l && tries > 1) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (adsWanted == rules) blockAds(rules, tries - 1); }); return; } if (l) { if (ads) [pages removeContentRuleList:ads]; ads = l; [pages addContentRuleList:l]; } tell(@{ @"k": @"blocking", @"v": e ? e.localizedDescription : @"" }); }]; }

@@ -9,6 +9,21 @@
 
 static NSString *json(id v) { NSData *d = [NSJSONSerialization dataWithJSONObject:v options:0 error:nil]; return d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : @"null"; }
 static BOOL trying(void) { return getenv("TINY_TEST") != NULL; }
+// What ships with the app, by name: the interface and all built-in features are in one packed file, so that starting reads one instead of ninety-nine. It is let go again soon, as nearly all
+// is only wanted at the start. Tests hand over the folder of plain files instead (TINY_FACE), and so does an app that was put together without packing.
+static NSData *shipped(NSString *name) {
+    static NSMutableDictionary<NSString *, NSData *> *all; const size_t MOST = 16 << 20; NSString *own = getenv("TINY_FACE") && trying() ? [[NSString stringWithUTF8String:getenv("TINY_FACE")] stringByDeletingLastPathComponent] : nil, *at = own ?: NSBundle.mainBundle.resourcePath; if (own) return [NSData dataWithContentsOfFile:[at stringByAppendingPathComponent:name]];
+    if (!all) { NSData *z = [NSData dataWithContentsOfFile:[at stringByAppendingPathComponent:@"theseus.pack"]]; all = [NSMutableDictionary new];
+        // Unpacked into pages of its own, of which only those that are written to exist, and which go back to the Mac whole.
+        char *b = z.length ? mmap(NULL, MOST, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0) : MAP_FAILED; NSUInteger i = 0, n = b == MAP_FAILED ? 0 : compression_decode_buffer((uint8_t *)b, MOST, z.bytes, z.length, NULL, COMPRESSION_LZFSE);
+        // Each one is `name length` on a line, and then so many bytes.
+        while (i < n) { const char *e = memchr(b + i, '\n', n - i); if (!e) break; NSArray<NSString *> *l = [[[NSString alloc] initWithBytes:b + i length:e - b - i encoding:NSUTF8StringEncoding] componentsSeparatedByString:@" "]; NSUInteger from = e - b + 1, many = l.lastObject.longLongValue; if (l.count != 2 || many > n - from) break; all[l[0]] = [NSData dataWithBytesNoCopy:(void *)(b + from) length:many freeWhenDone:NO]; i = from + many; }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ all = nil; if (b != MAP_FAILED) munmap(b, MOST); }); }
+    return all.count ? all[name] : [NSData dataWithContentsOfFile:[at stringByAppendingPathComponent:name]];
+}
+// The parts point into what was unpacked, so each is read out at once.
+static NSString *shippedText(NSString *name) { NSData *d = shipped(name); return d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil; }
+long tiny_shipped(const char *name, char *to, unsigned long room) { @autoreleasepool { NSData *d = shipped(@(name)); if (!d) return -1; if (!room) return (long)d.length; if (d.length > room) return -1; memcpy(to, d.bytes, d.length); return (long)d.length; } }
 static void inFace(NSString *js) { [views[@FACE] evaluateJavaScript:js completionHandler:nil]; }
 
 // ---- The Keychain. Tests have a pretend one.

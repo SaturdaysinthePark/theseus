@@ -139,7 +139,7 @@ fn Tiny.start_model(mut b: Tiny, id: u32, words: str) needs { Web, std.sys.Proce
     let pick = b.settings.pick(kind)
     let model = pick.there()
     if model == "" { return b.fail(id, "Choose a model first: Settings, Models.") }
-    let system = match kind { .Build => "$ABOUT_CHANGES${interface_for(b.html, b.jobs[i].ground)}$WITHOUT_TOOLS", .Think => about_thinking(), .Read => ABOUT_QUESTIONS.clone(), .Drive => ABOUT_ACTING.clone() }
+    let system = match kind { .Build => "${b.building}${interface_for(b.html, b.jobs[i].ground)}$WITHOUT_TOOLS", .Think => b.about_thinking(), .Read => ABOUT_QUESTIONS.clone(), .Drive => ABOUT_ACTING.clone() }
     // Deciding and reading stand alone. Building and using a page go on from what was said before.
     if kind == Kind.Think || kind == Kind.Read || b.jobs[i].talked_as != kind { b.jobs[i].talk = [] }
     b.jobs[i].talked_as = kind

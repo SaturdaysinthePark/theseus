@@ -12,6 +12,21 @@ extern service Web {
     fn compile(mark: std.ffi.CStr, file: std.ffi.CStr) -> i32 = "tiny_compile";
     fn take(@ptr mut to: [u8], room: u64) -> i64 = "tiny_take";
     fn turn(desk: i32) = "tiny_turn";
+    fn shipped(name: std.ffi.CStr, @ptr mut to: [u8], room: u64) -> i64 = "tiny_shipped";
+}
+/// A file that comes with the app, such as `face.html` or `builtin/9001/face.js`, wherever it is packed.
+fn shipped(name: str) -> Option<str> needs { Web } {
+    provide { std.mem.Arena } {
+        let called = std.ffi.CStr.from_str(name) ?? return .None
+        // Asked without room, it only says how long the file is.
+        let nothing: Vec<u8> = []
+        let n = Web.shipped(called, mut nothing, 0)
+        if n < 0 { return .None }
+        if n == 0 { return .Some("") }
+        let to: Vec<u8> = Vec.filled(n.to_u64(), 0)
+        if Web.shipped(called, mut to, n.to_u64()) != n { return .None }
+        try std.text.from_utf8_slice(to[..])
+    }
 }
 
 fn say(json: str) needs { Web } { provide { std.mem.Arena } { Web.tell(std.ffi.CStr.from_str(json) ?? return) } }
@@ -65,6 +80,11 @@ struct Tiny {
     lister: str = ""
     /// The script that says what a page is made of, for when something on it doesn't work.
     looker: str = ""
+    /// Long texts that come with the app (tiny/texts): what whoever builds features is told, and whoever decides, and what makes a list of a page and goes through it.
+    building: str = ""
+    thinking: str = ""
+    list_all: str = ""
+    do_for: str = ""
     found: Vec<Found> = []
     /// Places for widgets that features made, by key and name. And places that aren't there now, with what stands in for each.
     spots: Vec<(str, str)> = []
@@ -682,18 +702,19 @@ pub fn main() -> u8 {
         let home = std.sys.Env.var("HOME") ?? ""
         let data = std.sys.Env.var("TINY_DATA") ?? "$home/Library/Application Support/${app_name()}"
         let _ = try std.sys.Fs.make_dir_all(data)
-        let here = std.sys.Env.var("TINY_FACE") ?? "${std.path.parent(std.path.parent(std.sys.Process.self_path() ?? ".") ?? ".") ?? "."}/Resources/face.html"
-        let shipped = "${std.path.parent(here) ?? "."}/builtin"
-    let html = std.sys.Fs.read_text(here) ?? { std.sys.Stdio.eprintln("tiny: can't read $here"); return 2 }
+        // What comes with the app is read by its name, wherever it is packed.
+        let html = shipped("face.html") ?? { std.sys.Stdio.eprintln("tiny: can't read the interface"); return 2 }
+        let building = shipped("texts/building.txt") ?? { std.sys.Stdio.eprintln("tiny: a part of the app is missing"); return 2 }
+        let thinking = shipped("texts/thinking.txt") ?? { std.sys.Stdio.eprintln("tiny: a part of the app is missing"); return 2 }
         // For tests: features count minutes that last a second.
         if std.sys.Env.var("TINY_FAST").is_some() { html = html.replace("MINUTE = 60000", "MINUTE = 1000") }
         let _ = try std.sys.Fs.remove_tree("$data/work")
-        let looker = std.sys.Fs.read_text("${std.path.parent(here) ?? "."}/look.js") ?? ""
-        let lister = std.sys.Fs.read_text("${std.path.parent(here) ?? "."}/lists.js") ?? ""
-        let gather = std.sys.Fs.read_text("${std.path.parent(here) ?? "."}/gather.js") ?? "return JSON.stringify({title:document.title,text:document.body.innerText.slice(0,40000)})"
+        let looker = shipped("look.js") ?? ""
+        let lister = shipped("lists.js") ?? ""
+        let gather = shipped("gather.js") ?? "return JSON.stringify({title:document.title,text:document.body.innerText.slice(0,40000)})"
         let seal = find_key(data)
         let past = past_from(read_sealed(data, seal, "history", "history.jsonl"))
-        let b = Tiny { html, looker, lister, home: home.clone(), claude: find_claude(), changes: with_builtins(shipped, data, read_changes(data)), settings: read_settings(data), threads: read_threads(read_sealed(data, seal, "conversations", "conversations.json")), site_looks: read_looks(data), slashes: read_slashes(read_sealed(data, seal, "slashes", "")), icons: read_icons(read_sealed(data, seal, "icons", "icons.json"), past), past, gather, seal: seal.clone(), data }
+        let b = Tiny { html, building, thinking, list_all: shipped("texts/list-all.js") ?? "", do_for: shipped("texts/do-for.js") ?? "", looker, lister, home: home.clone(), claude: find_claude(), changes: with_builtins(data, read_changes(data)), settings: read_settings(data), threads: read_threads(read_sealed(data, seal, "conversations", "conversations.json")), site_looks: read_looks(data), slashes: read_slashes(read_sealed(data, seal, "slashes", "")), icons: read_icons(read_sealed(data, seal, "icons", "icons.json"), past), past, gather, seal: seal.clone(), data }
         b.read_setups()
         b.count_on()
         // Somebody who opens it for the first time sees the chat, as that is what it is about.
@@ -772,11 +793,14 @@ fn app_name() -> str needs { std.sys.Process, std.sys.Fs } { let me = std.sys.Pr
 
 /// What comes with the browser is made of the same parts as what people build: features in a folder, which can be switched off,
 /// or be replaced by asking. Their numbers start at 9001.
-fn with_builtins(from: str, data: str, own: Vec<Change>) -> Vec<Change> needs { std.sys.Fs, std.sys.Random } {
+fn with_builtins(data: str, own: Vec<Change>) -> Vec<Change> needs { std.sys.Fs, std.sys.Random, Web } {
     let off = std.json.Value.parse(std.sys.Fs.read_text("$data/builtin.json") ?? "[]") ?? std.json.Value.Null
     let out: Vec<Change> = []
+    // One after the other, so that no second copy of them stays.
     for id in 9001..9040u32 {
-        if read_change("$from/$id", id) is .Ok(c) {
+        let files: Map<str, str> = Map.new()
+        for f in MADE_OF { if shipped("builtin/$id/$f") is .Some(t) { files.insert(f.clone(), t) } }
+        if change_of(files, id) is .Ok(c) {
             c.builtin = true
             c.token = new_token()
             c.kept = read_memory("$data/builtin-$id")
