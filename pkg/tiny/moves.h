@@ -20,11 +20,11 @@ static void loginsIn(NSString *file, NSMutableArray<NSDictionary *> *to, Moved *
     n->bare += bare; if (!ok || !read) n->broken++;
 }
 static NSMutableData *foxOpened(NSData *der, NSDictionary<NSData *, NSMutableData *> *keys);
-// Opens one after the other and keeps it. Those of Firefox bring their keys along. The newest comes first, as one browser may know several for one name.
+// Opens one after the other and keeps it. Those of Firefox bring their keys along, and those of Safari are open already. The newest comes first, as one browser may know several for one name.
 static void keepLogins(NSMutableArray<NSDictionary *> *all, NSData *key, Moved *n) {
     [all sortUsingComparator:^(NSDictionary *a, NSDictionary *b) { return [b[@"at"] compare:a[@"at"]]; }]; NSMutableSet *mine = [NSMutableSet new]; NSInteger left = all.count;
     for (NSDictionary *l in all) { left--; @autoreleasepool {
-        NSMutableData *p = l[@"keys"] ? foxOpened(l[@"locked"], l[@"keys"]) : opened(l[@"locked"], key); if (p && !p.length) continue; BOOL odd = !p || p.length > 4000; const unsigned char *c = p.bytes; for (NSUInteger i = 0; !odd && i < p.length; i++) odd = c[i] < 32 || c[i] == 127;
+        NSMutableData *p = l[@"open"] ?: l[@"keys"] ? foxOpened(l[@"locked"], l[@"keys"]) : opened(l[@"locked"], key); if (p && !p.length) continue; BOOL odd = !p || p.length > 4000; const unsigned char *c = p.bytes; for (NSUInteger i = 0; !odd && i < p.length; i++) odd = c[i] < 32 || c[i] == 127;
         // What a wrong key makes of it is hardly ever text.
         if (!odd) odd = [[NSString alloc] initWithBytesNoCopy:p.mutableBytes length:p.length encoding:NSUTF8StringEncoding freeWhenDone:NO] == nil; if (odd) { n->shut++; if (p) [p resetBytesInRange:NSMakeRange(0, p.length)]; continue; }
         NSString *account = l[@"account"]; __block OSStatus s = 0; __block BOOL same = NO; void (^put)(void) = ^{ s = vaultAdd(SIGNINS, account, p); if (s == errSecDuplicateItem) same = [[readQuietly(account) dataUsingEncoding:NSUTF8StringEncoding] isEqual:p]; }; if (trying()) dispatch_sync(dispatch_get_main_queue(), put); else put(); [p resetBytesInRange:NSMakeRange(0, p.length)];
