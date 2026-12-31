@@ -4,7 +4,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <Security/Security.h>
 static id extCtl, extWin, extDel; static NSString *extDir; static NSMutableArray<NSMutableDictionary *> *extAll; static NSMutableDictionary<NSString *, id> *extOn; static NSMutableDictionary<NSNumber *, id> *extTabs; static NSRect extAt; static BOOL extBusy;
-static BOOL can_ext(void) { if (@available(macOS 15.4, *)) return YES; return NO; }
+static BOOL can_ext(void) { if (trying() && getenv("TINY_OLDMAC")) return NO; if (@available(macOS 15.4, *)) return YES; return NO; }
 static void extTell(void); static WKWebViewConfiguration *pageConfig(void); static void extOpen(id ctx, NSURL *u, BOOL behind, void (^got)(id)); static void extAsk(NSString *title, NSString *text, NSImage *icon, NSString *yes, void (^then)(BOOL));
 static BOOL isExtPage(NSURL *u) { return [u.scheme isEqual:@"webkit-extension"]; }
 
@@ -128,11 +128,42 @@ static void extPut(NSString *at, NSString *from, NSString *id, NSString *version
         if (quiet && old && !more) return put(); if (quiet) { old[@"next"] = @YES; extKeep(); extTell(); return end(NO); }
         NSString *who = [from isEqual:@"chrome"] ? @"From the Chrome Web Store." : [from isEqual:@"firefox"] ? @"From Firefox Add-ons." : [from isEqual:@"ubol"] ? @"From its makers on GitHub." : @"From a file on this Mac. Only add it if you trust who made it."; extAsk([NSString stringWithFormat:old ? @"Update “%@”?" : @"Add “%@”?", x.displayName], [NSString stringWithFormat:@"%@\n\n%@ It isn’t in private tabs, and you can take it out in Settings.", extMay(x.requestedPermissions, x.allRequestedMatchPatterns), who], [x iconForSize:NSMakeSize(128, 128)], old ? @"Update" : @"Add", ^(BOOL y) { y ? put() : end(NO); }); }); }]; }
 }
-static void extAdd(NSString *from, NSString *id) {
-    if (extBusy) return; extBusy = YES; BOOL lite = NO;
+static BOOL fullBlock(NSString *id) { return [@[@"ublock-origin", @"uBlock0@raymondhill.net", @"cjpalhdlnbpafiamejdnhcphjbkeiagm", @"ddkjiahejlhfcafbddmgiahcphecmpfh"] containsObject:id]; }
+// `then` hears whether it is there now.
+static void extGet(NSString *from, NSString *id, void (^then)(BOOL)) {
+    void (^over)(BOOL) = ^(BOOL y) { if (then) then(y); }; if (extBusy) return over(NO); extBusy = YES; BOOL lite = NO;
     // The full uBlock Origin blocks in a way that WebKit doesn't have: it would be there and do nothing. Its makers have another one for that.
-    if ([@[@"ublock-origin", @"uBlock0@raymondhill.net", @"cjpalhdlnbpafiamejdnhcphjbkeiagm", @"ddkjiahejlhfcafbddmgiahcphecmpfh"] containsObject:id]) { lite = ![id hasPrefix:@"ddk"]; from = id = @"ubol"; }
-    note(@"Getting the extension…", lite ? @"The Lite one, as the full one can’t block here" : @"You’re asked before it’s added", @"", @"", 6, nil); extFetch(from, id, @"", ^(NSData *zip, NSString *v, NSString *why) { extBusy = NO; if (!zip) return note(@"The extension wasn’t added", why ?: @"", @"", @"", 9, nil); NSString *at = unpacked(zip, nil); if (!at) return note(@"The extension wasn’t added", @"Its package can’t be opened", @"", @"", 9, nil); extPut(at, from, [from isEqual:@"ubol"] ? @"ubol" : plainId(id), v, NO, ^(BOOL y) { NSDictionary *e = extOf([from isEqual:@"ubol"] ? @"ubol" : plainId(id)); if (y) { ((NSMutableDictionary *)e)[@"key"] = id; extKeep(); } if (y) note([NSString stringWithFormat:@"%@ is here", words(e[@"name"])], words(e[@"trouble"]).length ? e[@"trouble"] : @"Load a page anew to see it at work", @"", @"", 7, nil); }); });
+    if (fullBlock(id)) { lite = ![id hasPrefix:@"ddk"]; from = id = @"ubol"; }
+    note(@"Getting the extension…", lite ? @"The Lite one, as the full one can’t block here" : @"You’re asked before it’s added", @"", @"", 6, nil); extFetch(from, id, @"", ^(NSData *zip, NSString *v, NSString *why) { extBusy = NO; if (!zip) { note(@"The extension wasn’t added", why ?: @"", @"", @"", 9, nil); return over(NO); } NSString *at = unpacked(zip, nil); if (!at) { note(@"The extension wasn’t added", @"Its package can’t be opened", @"", @"", 9, nil); return over(NO); } extPut(at, from, [from isEqual:@"ubol"] ? @"ubol" : plainId(id), v, NO, ^(BOOL y) { NSDictionary *e = extOf([from isEqual:@"ubol"] ? @"ubol" : plainId(id)); if (y) { ((NSMutableDictionary *)e)[@"key"] = id; extKeep(); } if (y) note([NSString stringWithFormat:@"%@ is here", words(e[@"name"])], words(e[@"trouble"]).length ? e[@"trouble"] : @"Load a page anew to see it at work", @"", @"", 7, nil); over(y); }); });
+}
+static void extAdd(NSString *from, NSString *id) { extGet(from, id, nil); }
+
+// ---- The extensions of another browser. Its files only tell which there were: what the person picks comes afresh from the store, and is asked about as always.
+static NSString *extCalled(NSString *at, NSDictionary *m, NSString *id) {
+    NSString *n = words(m[@"name"]); if ([n hasPrefix:@"__MSG_"] && [n hasSuffix:@"__"] && n.length > 8) { NSString *key = [n substringWithRange:NSMakeRange(6, n.length - 8)].lowercaseString; n = @""; for (NSString *l in @[[NSLocale.preferredLanguages.firstObject ?: @"en" componentsSeparatedByString:@"-"][0], words(m[@"default_locale"]), @"en"]) { if (n.length || !l.length || [l containsString:@"/"] || [l containsString:@".."]) continue; NSDictionary *all = parsed([NSData dataWithContentsOfFile:[at stringByAppendingFormat:@"/_locales/%@/messages.json", l]]); for (NSString *k in all) if ([k.lowercaseString isEqual:key] && [all[k] isKindOfClass:NSDictionary.class]) n = words(all[k][@"message"]); } }
+    n = [[n componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "]; n = [n stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]; return !n.length ? id : n.length > 60 ? [[n substringToIndex:[n rangeOfComposedCharacterSequenceAtIndex:58].location] stringByAppendingString:@"…"] : n;
+}
+// {id, name} of each that came from the Chrome Web Store. Themes, apps and what Chrome brings along by itself are left out.
+static NSArray<NSDictionary *> *extsIn(NSArray<NSString *> *homes) {
+    if (!can_ext()) return @[]; NSSet *own = [NSSet setWithArray:@[@"ghbmnnjooekpmoecnnnilnnbdlolhkhi", @"nmmhkkegccagdldgiimedpiccmgmieda", @"pkedcjkdefgpdelpbcmbmeomcjbeemfm", @"aohghmighlieiainnegkcijnfilokake", @"felcaaldnbdncclmgdcncolpebgiejap", @"aapocclcgogkmnckokdopfmhonfmgoek", @"apdfllckaahabafndbhieahigkjlhalf", @"blpcfgokakmgnkcojhlkbfbldkacnbeo", @"pjkljhegncpnkpknbcohdijeoejaedia"]]; NSFileManager *m = NSFileManager.defaultManager; NSMutableDictionary *all = [NSMutableDictionary new];
+    for (NSString *h in homes) for (NSString *id in [m contentsOfDirectoryAtPath:[h stringByAppendingPathComponent:@"Extensions"] error:nil]) { if (all[id] || [own containsObject:id] || [id rangeOfString:@"^[a-p]{32}$" options:NSRegularExpressionSearch].location == NSNotFound) continue; NSString *d = [[h stringByAppendingPathComponent:@"Extensions"] stringByAppendingPathComponent:id];
+        for (NSString *v in [[m contentsOfDirectoryAtPath:d error:nil] sortedArrayUsingComparator:^(NSString *a, NSString *b) { return [b compare:a options:NSNumericSearch]; }]) { NSString *at = [d stringByAppendingPathComponent:v]; NSDictionary *f = parsed([NSData dataWithContentsOfFile:[at stringByAppendingPathComponent:@"manifest.json"]]); if (!f) continue; if (!f[@"theme"] && !f[@"app"] && [[NSURL URLWithString:words(f[@"update_url"])].host isEqual:@"clients2.google.com"]) all[id] = @{ @"id": id, @"name": extCalled(at, f, id) }; break; } }
+    return [all.allValues sortedArrayUsingComparator:^(NSDictionary *a, NSDictionary *b) { return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]]; }];
+}
+// One after the other, as each has its own question.
+static void extQueue(NSArray<NSDictionary *> *l, NSUInteger i, NSMutableArray<NSString *> *not_) {
+    if (i >= l.count) { NSUInteger n = l.count - not_.count; if (l.count > 1) note([NSString stringWithFormat:n == 1 ? @"%lu of %lu extensions is here" : @"%lu of %lu extensions are here", (unsigned long)n, (unsigned long)l.count], not_.count ? [@"Not added: " stringByAppendingString:[not_ componentsJoinedByString:@", "]] : @"Load a page anew to see them at work", @"", @"", 12, nil); return; }
+    if (extBusy || window.attachedSheet) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ extQueue(l, i, not_); }); return; }
+    extGet(@"chrome", l[i][@"id"], ^(BOOL y) { if (!y) [not_ addObject:l[i][@"name"]]; dispatch_async(dispatch_get_main_queue(), ^{ extQueue(l, i + 1, not_); }); });
+}
+static void extPick(NSString *name, NSArray<NSDictionary *> *l) {
+    if (window.attachedSheet) return; NSAlert *a = [NSAlert new]; a.messageText = [NSString stringWithFormat:@"Which extensions from %@ do you want here?", name]; a.informativeText = @"Each comes afresh from the Chrome Web Store, without its settings. You see what it can do before it’s added. Not every extension works in Theseus."; [a addButtonWithTitle:@"Get Them"]; [a addButtonWithTitle:@"Cancel"];
+    CGFloat W = 260, H = l.count * 24; NSScrollView *s = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, W, MIN(H, 204))]; NSView *in = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, W, H)]; s.hasVerticalScroller = H > 204; s.drawsBackground = NO; NSMutableArray<NSButton *> *ticks = [NSMutableArray new]; for (NSDictionary *e in l) { NSButton *b = [NSButton checkboxWithTitle:e[@"name"] target:nil action:nil]; b.identifier = @"tick"; b.lineBreakMode = NSLineBreakByTruncatingTail; b.toolTip = e[@"name"]; b.frame = NSMakeRect(2, H - 24 * (ticks.count + 1) + 3, W - 20, 18); [ticks addObject:b]; [in addSubview:b]; } s.documentView = in; [in scrollPoint:NSMakePoint(0, H)]; a.accessoryView = s;
+    [a beginSheetModalForWindow:window completionHandler:^(NSModalResponse r) { NSMutableArray *some = [NSMutableArray new]; for (NSUInteger i = 0; i < l.count; i++) if (ticks[i].state == NSControlStateValueOn) [some addObject:l[i]]; if (r == NSAlertFirstButtonReturn && some.count) extQueue(some, 0, [NSMutableArray new]); }];
+}
+static void extOffer(NSString *name, NSArray<NSDictionary *> *all) {
+    if (!can_ext() || !extCtl) return; NSMutableArray *l = [NSMutableArray new]; for (NSDictionary *e in all) if (!extOf(fullBlock(e[@"id"]) ? @"ubol" : e[@"id"])) [l addObject:e]; if (!l.count) return;
+    note(l.count == 1 ? [NSString stringWithFormat:@"Your extension from %@ can come too", name] : [NSString stringWithFormat:@"Your %lu extensions from %@ can come too", (unsigned long)l.count, name], l.count == 1 ? l[0][@"name"] : @"You pick which", @"Choose…", @"Not Now", 0, ^(BOOL yes) { if (yes) extPick(name, l); });
 }
 // Which extension the page of a store is about: {from, id}.
 static NSDictionary *extShop(NSURL *u) {
