@@ -1,6 +1,8 @@
 // More that the window does for the interface: menus, sleeping tabs, sound, pages read out of sight, other models, keys, sign-ins,
 // and what other browsers kept. Part of web.m, which it follows.
 #import <CommonCrypto/CommonCryptor.h>
+#import <CommonCrypto/CommonDigest.h>
+#import <CommonCrypto/CommonHMAC.h>
 #import <CommonCrypto/CommonKeyDerivation.h>
 #import <Security/Security.h>
 #import <sqlite3.h>
@@ -324,15 +326,15 @@ static void bringOver(NSString *name, BOOL secrets) {
             if (asked || trying()) return shut(); asked = YES; NSOpenPanel *o = [NSOpenPanel openPanel]; o.canChooseFiles = NO; o.canChooseDirectories = YES; o.directoryURL = [NSURL fileURLWithPath:at isDirectory:YES]; o.message = [NSString stringWithFormat:@"Your Mac asks for your OK first. Click Open to let Theseus read what %@ has.", name]; o.prompt = @"Open";
             [o beginSheetModalForWindow:window completionHandler:^(NSModalResponse r) { if (r == NSModalResponseOK) me(); }]; });
         BOOL shutOut = NO, tried = NO; NSMutableData *key = nil; NSMutableArray *marks = [NSMutableArray new], *past = [NSMutableArray new], *logins = [NSMutableArray new], *homes = fox ? foxHomes(at) : homesIn(at); Moved n = {0};
-        for (NSString *f in homes) { if (fox) { foxPlaces(f, marks, past); continue; }
+        for (NSString *f in homes) { if (fox) { foxPlaces(f, marks, past); if (wanted) foxLogins(f, logins, &n); continue; }
             for (NSString *b_ in @[@"Bookmarks", @"AccountBookmarks"]) { NSData *b = nil; BOOL shut = marksLocked(f, b_); if (shut) { if (!tried) { tried = YES; key = marksKey(name); } b = unlocked([f stringByAppendingPathComponent:[NSString stringWithFormat:@"Encrypted%@2", b_]], key); } else b = [NSData dataWithContentsOfFile:[f stringByAppendingPathComponent:b_]]; id v = b ? [NSJSONSerialization JSONObjectWithData:b options:0 error:nil] : nil; if (shut && ![v isKindOfClass:NSDictionary.class]) shutOut = YES; if ([v isKindOfClass:NSDictionary.class]) [marks addObjectsFromArray:placesIn(b, @"--read-marks")]; }
             [past addObjectsFromArray:pastIn([f stringByAppendingPathComponent:@"History"])]; if (wanted) for (NSString *l in @[@"Login Data", @"Login Data For Account"]) loginsIn([f stringByAppendingPathComponent:l], logins, &n); }
         // One key opens both, so the Mac asks once.
-        if (logins.count && !tried) key = marksKey(name); BOOL closed = logins.count && !key;
+        if (logins.count && !tried && !fox) key = marksKey(name); BOOL closed = logins.count && !key && !fox;
         NSArray *pins = [name isEqual:@"Arc"] ? placesIn([NSData dataWithContentsOfFile:[at.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"StorableSidebar.json"]], @"--read-arc") : @[]; NSMutableArray *pinned = open_(pins), *marked = open_(marks); for (NSString *f in homes) for (NSArray *l in @[pinned, marked]) iconsFor((id)l, [f stringByAppendingPathComponent:fox ? @"favicons.sqlite" : @"Favicons"]);
         [past sortUsingComparator:^(NSDictionary *a, NSDictionary *b) { return [a[@"at"] compare:b[@"at"]]; }]; if (past.count > 4000) [past removeObjectsInRange:NSMakeRange(0, past.count - 4000)];
         NSArray *exts_ = fox ? foxExts(homes) : extsIn(homes); dispatch_async(dispatch_get_main_queue(), ^{ if (pinned.count || marked.count || past.count || !logins.count) tell(@{ @"k": @"imported", @"from": name, @"pins": pinned, @"marks": marked, @"past": past }); if (shutOut || closed) note([NSString stringWithFormat:@"%@’s %@ are still locked", name, !closed ? @"bookmarks" : shutOut ? @"bookmarks and passwords" : @"passwords"], [NSString stringWithFormat:@"Your Mac has to allow %@ for them", safe], @"Try Again", @"Not Now", 0, ^(BOOL yes) { if (yes) bringOver(name, wanted); }); extOffer(name, exts_); });
-        if (wanted && !closed) { keepLogins(logins, key, &n); dispatch_async(dispatch_get_main_queue(), ^{ sayLogins(name, n); }); } if (key) [key resetBytesInRange:NSMakeRange(0, key.length)]; }); };
+        if (wanted && !closed) { keepLogins(logins, key, &n); foxForget(logins); dispatch_async(dispatch_get_main_queue(), ^{ sayLogins(name, n); }); } if (key) [key resetBytesInRange:NSMakeRange(0, key.length)]; }); };
     again = go; if (trying() && !getenv("TINY_ASKS")) return go(); [q beginSheetModalForWindow:window completionHandler:^(NSModalResponse r) { wanted = tick.state == NSControlStateValueOn; if (r == NSAlertFirstButtonReturn) go(); }];
 }
 
