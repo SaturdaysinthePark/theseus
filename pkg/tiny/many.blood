@@ -40,6 +40,16 @@ fn grave(name: str) -> bool {
     }
     words == "post" || words.starts_with("post ") || words.contains("repost")
 }
+/// What the leave to send messages doesn't cover: money, what can't be taken back, what everybody can read, and what signs somebody up.
+fn beyond_words(name: str) -> bool {
+    let words = std.text.lower(name)
+    if grave(words.replace("send", "").replace("submit", "").replace("reply", "").trim()) { return true }
+    ["money", "register", "create account", "apply", "book", "tweet", "bid"].any({ w => words.contains(w) })
+}
+test "leave to send messages is for messages only" {
+    for w in ["Write a message...", "Send", "Send message", "Reply", "Submit", "Factors that impact rate", "Talk to an expert"] { assert !beyond_words(w) }
+    for w in ["Send payment", "Send money", "Post", "Publish", "Delete", "Submit order", "Buy now", "Apply now", "Create account", "Confirm and send", "Sign up", "Place bid"] { assert beyond_words(w) }
+}
 /// A step with the words of one entry in it: {to} and the like are filled in, as the page will have it (do-for.js).
 fn filled(step: str, entry: std.json.Value) -> str {
     let out = ""
