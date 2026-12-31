@@ -112,6 +112,16 @@ fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env
             if !text_of(q, "url").starts_with("https://") || !b.changes[i].reads.any({ h => h == host }) { return b.reply(n, false, quoted("$host isn’t in \"reads\" of change.json.")) }
             say("{\"do\":\"peek\",\"tag\":\"$n\",\"hosts\":[${std.text.join([quoted(h) for h in b.changes[i].reads], ",")}],\"url\":${quoted(text_of(q, "url"))}}")
         }
+        // What a page lists, whichever site it is: each thing with its title, address, picture, price and time.
+        "list" => {
+            let host = host_of(text_of(q, "url")).split(":")[0].clone()
+            if !(text_of(q, "url").starts_with("https://") || (std.sys.Env.var("TINY_TEST") ?? "") != "" && text_of(q, "url").starts_with("http://")) || !b.changes[i].reads.any({ h => h == host }) { return b.reply(n, false, quoted("$host isn’t in \"reads\" of change.json.")) }
+            let k = b.found_of(id)
+            b.found[k].open = true
+            say("{\"do\":\"peek\",\"tag\":\"list:$n:$id\",\"lists\":${quoted(b.lister)},\"pictures\":${number_of(q, "pictures")},\"hosts\":[${std.text.join([quoted(h) for h in b.changes[i].reads], ",")}],\"url\":${quoted(text_of(q, "url"))}}")
+        }
+        // How many of them fit what the person asked for, and what the others lack, in the feature's own words.
+        "sifted" => { b.sifted(id, number_of(q, "all"), number_of(q, "fit"), text_of(q, "says")); b.reply(n, true, "true") }
         "thumb" => if !(b.changes[i].builtin || b.changes[i].can.contains("capture")) || b.at(number_of(q, "tab")) is .Some(t) && b.tabs[t].private { b.reply(n, false, quoted("\"capture\" isn’t in \"can\" of change.json, or the tab is private.")) } else { say("{\"do\":\"thumb\",\"tag\":\"$n\",\"id\":${number_of(q, "tab")},\"w\":${number_of(q, "w")}}") }
         "sitestyle" => {
             let host = text_of(q, "host")
