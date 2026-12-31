@@ -83,6 +83,21 @@ fn sift_requests(l: Vec<std.json.Value>, now: u64) -> str {
     lines.truncate(28)
     "$total ${if total == 1 { "request" } else { "requests" }}, $fine without trouble.${if lines.is_empty() { " None failed, none is stuck." } else { "\n${std.text.join(lines, "\n")}" }}${if more > 0 { "\n- and $more more kinds of the lesser ones" } else { "" }}"
 }
+/// How long the page waited for data, the newest last. This is what somebody needs who measures how fast answers come.
+fn timed_requests(l: Vec<std.json.Value>, now: u64) -> str {
+    let out: Vec<str> = []
+    for r in l {
+        if !(number_of(r, "k") is 1 | 5 | 12) || number_of(r, "b") == 1 { continue }
+        let (t, g, e) = (number_of(r, "t").to_u64(), number_of(r, "g").to_u64(), number_of(r, "e").to_u64())
+        let since = if now > t { (now - t) / 100 } else { 0u64 }
+        let first = if g > t { "first answer after ${g - t} ms" } else { "no answer yet" }
+        let all = if e > t { "all of it after ${e - t} ms" } else { "still going on" }
+        out.push("- begun ${since / 10}.${since % 10} s ago: ${if text_of(r, "m") == "" { "GET" } else { text_of(r, "m") }} ${plain_url(text_of(r, "u"))}: ${if number_of(r, "s") == 0 { "" } else { "${number_of(r, "s")}, " }}$first, $all")
+    }
+    if out.is_empty() { return "none" }
+    let from = if out.len() > 24 { out.len() - 24 } else { 0 }
+    std.text.join([out[n].clone() for n in from..out.len()], "\n")
+}
 /// Lines of a console, or mistakes nobody caught: the same one once, with how often.
 fn sift_lines(l: Vec<std.json.Value>, most: u64) -> Vec<str> {
     let had: Vec<(str, str, u32)> = []
@@ -138,6 +153,7 @@ fn sift_page(v: str, words: str) -> str {
     if !strings_of(page, "broken").is_empty() { state.push("${strings_of(page, "broken").len()} pictures didn't load.") }
     out.push("HOW IT STANDS\n${if state.is_empty() { "Nothing special." } else { std.text.join(state, " ") }}")
     out.push("NETWORK, what matters first\n${sift_requests(list_in(d.get("asked") ?? std.json.Value.Null), number_of(d, "now").to_u64())}")
+    out.push("DATA IT ASKED FOR, WITH TIMES, the newest last (words over a live connection aren't recorded)\n${timed_requests(list_in(d.get("asked") ?? std.json.Value.Null), number_of(d, "now").to_u64())}")
     let wrongs = sift_lines(list_in(page.get("wrongs") ?? std.json.Value.Null), 16)
     out.push("MISTAKES OF THE PAGE THAT NOBODY CAUGHT\n${if wrongs.is_empty() { "none" } else { std.text.join(wrongs, "\n") }}")
     let lines = list_in(console.get("l") ?? std.json.Value.Null)
@@ -155,6 +171,8 @@ test "what matters stands first, and the same is told once" {
     let s = sift_requests(l, 32000)
     assert s.starts_with("6 requests, 1 without trouble.\n- NO ANSWER for 30 s: POST https://a.example/api/answer?id… (data)\n- ANSWERED 503 (trouble at the site): POST") && s.contains("STOPPED by an ad blocker here, 2 times: https://ads.example/log?a…") && s.contains("ANSWERED 404")
     assert sift_requests([], 5).starts_with("Nothing was recorded")
+    let t = timed_requests(l, 32000)
+    assert t.contains("begun 30.0 s ago: POST https://a.example/api/save: 503, first answer after 100 ms, all of it after 200 ms") && t.contains("api/answer?id…: no answer yet, still going on") && !t.contains("ads.example") && timed_requests([], 5) == "none"
     let c = sift_lines([r("[\"error\",\"boom\",1]"), r("[\"error\",\"boom\",2]"), r("[\"warn\",\"careful\",3]"), r("[]"), r("7")], 9)
     assert c.len() == 2 && c[0] == "- error, 2 times: boom"
     let e = sift_elements([r("[0,\"body\",\"\",\"\",\"\",\"\",900,700,1]"), r("[1,\"li\",\"\",\"row\",\"\",\"one\",9,9,1]"), r("[1,\"li\",\"\",\"row\",\"\",\"two\",9,9,1]"), r("[1,\"li\",\"\",\"row\",\"\",\"three\",9,9,1]"), r("[1,\"li\",\"\",\"row\",\"\",\"four\",9,9,1]"), r("[1,\"li\",\"\",\"row\",\"\",\"five\",9,9,1]"), r("[1,\"button\",\"send\",\"\",\"\",\"Send\",40,20,0]")], "why is the send button gone")

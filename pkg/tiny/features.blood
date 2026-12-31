@@ -179,6 +179,11 @@ fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env
             let can: view Vec<str> = b.changes[i].can
             if what == "front" { if !(can.contains("hotkeys") || can.contains("menubar") || can.contains("windows")) { return b.reply(n, false, quoted("\"hotkeys\", \"menubar\" or \"windows\" must be in \"can\" of change.json.")) }; say("{\"do\":\"front\"}"); return b.reply(n, true, "true") }
             if !can.contains(needs_) { return b.reply(n, false, quoted("\"$needs_\" isn’t in \"can\" of change.json.")) }
+            // Up to 0.4.0 the browser had one effect of its own here. Who still asks for it hears what takes its place, and the person that it is gone.
+            if what == "frame" && float_of(q.get("d") ?? std.json.Value.Null, "jelly") > 0.0 {
+                say("{\"do\":\"note\",\"title\":${quoted("“${b.changes[i].name}” needs a change")},\"text\":\"How it moves the window works differently now. Ask the chat to update it\"}")
+                return b.reply(n, false, quoted("window({jelly}) is gone. Work out shapes and send them with window({shape, ms})."))
+            }
             say("{\"do\":\"$what\",\"tag\":\"$n\",\"key\":${quoted("$id:$v")},\"name\":${quoted(b.changes[i].name)},\"dir\":${quoted("${b.data}/changes/$id")},\"v\":${quoted(v)},\"d\":${(q.get("d") ?? std.json.Value.Null).encode()}}")
         }
         "save" => { if n < ROOM_CALLS && b.done_already(id, "save ${text_of(q, "name")} ${v.len()} $v", n) { return }; say("{\"do\":\"save\",\"tag\":\"$n\",\"name\":${quoted(text_of(q, "name"))},\"v\":${quoted(v)},\"base64\":${is_on(q, "base64")}}") }

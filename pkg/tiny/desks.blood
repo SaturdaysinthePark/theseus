@@ -43,6 +43,8 @@ struct Desk {
     frame: str = ""
     /// The space that it shows, or 0 for its own tabs.
     space: u32 = 0
+    /// The tabs that are picked in its list.
+    picks: Vec<u32> = []
 }
 
 fn Tiny.change_with(mut b: Tiny, mut d: Desk) {
@@ -76,6 +78,7 @@ fn Tiny.change_with(mut b: Tiny, mut d: Desk) {
     d.secret = std.mem.replace(mut b.secret, d.secret)
     d.frame = std.mem.replace(mut b.frame, std.mem.take(mut d.frame))
     d.space = std.mem.replace(mut b.space, d.space)
+    d.picks = std.mem.replace(mut b.picks, std.mem.take(mut d.picks))
     d.clocks = std.mem.replace(mut b.clocks, std.mem.take(mut d.clocks))
 }
 /// Takes up the record of a window, a new one if it has none yet, and lays away the one at hand.
@@ -365,6 +368,7 @@ fn Tiny.close_window(mut b: Tiny, sure: bool) needs { Web, std.sys.Process, std.
     say("{\"do\":\"shutwin\",\"to\":$to}")
     b.turn_to(to)
     b.desks.retain({ d => d.id != w })
+    b.gone.retain({ g => g.desk != w })
     if b.desk_front == w { b.desk_front = to }
     if last { b.threads.retain({ t => !t.secret }) }
     b.forget_private()

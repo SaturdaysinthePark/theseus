@@ -5,7 +5,7 @@
     X(window) X(views) X(front) X(place) X(placed) X(placedFor) X(placeFlat) X(besides) X(covered) X(onlySays) X(boxAt) X(saysAt) X(faceUp) X(grabs) \
     X(appFront) X(appHere) X(appFrontAt) X(peeked) X(dim) X(pressed) X(lastHand) X(readTurn) X(lightsBy) X(glassy) X(frosty) X(ground_) \
     X(questions) X(clip) X(toast) X(toastThread) X(noted) X(notes) X(noteLater) X(noteOver) X(noteKey) X(offer) X(offeredAt) X(offeredTo) X(mineKind) X(filler) \
-    X(applets) X(combos) X(lines) X(menuPlan) X(faceTurn) X(hushed) X(frameDue) X(frameWas) X(secretWin)
+    X(applets) X(combos) X(lines) X(menuPlan) X(faceTurn) X(hushed) X(takesBack) X(frameDue) X(frameWas) X(secretWin)
 @interface TinyDesk : NSObject {
 @public
 #define X(n) __typeof__(n) n;

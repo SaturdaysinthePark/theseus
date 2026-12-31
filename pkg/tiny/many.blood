@@ -40,22 +40,53 @@ fn grave(name: str) -> bool {
     }
     words == "post" || words.starts_with("post ") || words.contains("repost")
 }
+/// A step with the words of one entry in it: {to} and the like are filled in, as the page will have it (do-for.js).
+fn filled(step: str, entry: std.json.Value) -> str {
+    let out = ""
+    let at = 0u64
+    while true {
+        let i = step.find_from("{", at) ?? break
+        let j = step.find_from("}", i) ?? break
+        let v = text_of(entry, step[i + 1..j])
+        out.push(step[at..i])
+        out.push(if v == "" { step[i..j + 1].clone() } else { v })
+        at = j + 1
+    }
+    "$out${step[at..step.len()]}"
+}
+/// What a step is for all entries: the same words, or the first few of them.
+fn step_said(step: str, all: Vec<std.json.Value>) -> str {
+    let had: Vec<str> = []
+    for x in all { let f = filled(step, x); if !had.contains(f) { had.push(f) } }
+    let few = [("“${if h.len() > 90 { "${h[0..h.floor_char_boundary(88)]}…" } else { h.clone() }}”") for h in [had[n].clone() for n in 0..std.num.min(had.len(), 3)]]
+    "${std.text.join(few, " or ")}${if had.len() > 3 { " or ${had.len() - 3} others" } else { "" }}"
+}
+test "a routine is told with its own words, and what can't be taken back is seen in any of them" {
+    let r: fn(str) -> std.json.Value = { s => std.json.Value.parse(s) ?? std.json.Value.Null }
+    let one = r("{\"steps\":[{\"press\":\"{title}\"}],\"for\":[{\"title\":\"Mac Studio M1 Ultra\"}]}")
+    let (t, w) = about_each(one)
+    assert t == "Let Claude do this?" && w.contains("“Mac Studio M1 Ultra”") && !w.contains("{") && !grave_routine(one)
+    assert grave_routine(r("{\"steps\":[{\"press\":\"{title}\"}],\"for\":[{\"title\":\"Tea\"},{\"title\":\"Buy It Now\"}]}"))
+    let (t, w) = about_each(r("{\"steps\":[\"More\",\"{to}\"],\"for\":[{\"to\":\"A\"},{\"to\":\"B\"},{\"to\":\"C\"},{\"to\":\"D\"}]}"))
+    assert t == "Let Claude do this 4 times?" && w.contains("“More”, then “A” or “B” or “C” or 1 others")
+    for odd in ["{", "}{", "{}", "{a", "é{é}é"] { let _ = filled(odd, r("{\"a\":\"x\"}")) }
+}
 /// Whether a routine presses anything of that kind, with what is filled in.
 fn grave_routine(s: std.json.Value) -> bool {
     for x in list_in(inner(s, "steps")) { if grave(if x.as_str() is .Some(t) { t.clone() } else { text_of(x, "press") }) { return true } }
-    list_in(inner(s, "for")).any({ x => grave(text_of(x, "to")) && list_in(inner(s, "steps")).any({ y => "${y.encode()}".contains("\"{to}\"") || "${y.encode()}".contains("press\":\"{") }) })
+    list_in(inner(s, "for")).any({ x => list_in(inner(s, "steps")).any({ y => grave(filled(if y.as_str() is .Some(t) { t.clone() } else { text_of(y, "press") }, x)) }) })
 }
 
 /// What the person is asked before a routine runs: what is pressed, for how many, and how they are shared out.
 fn about_each(s: std.json.Value) -> (str, str) {
     let all = list_in(inner(s, "for"))
-    let steps = [("“${if x.as_str() is .Some(t) { t.clone() } else if text_of(x, "press") != "" { text_of(x, "press") } else { "type ${text_of(x, "type")}" }}”") for x in list_in(inner(s, "steps"))]
+    let steps = [step_said(if x.as_str() is .Some(t) { t.clone() } else if text_of(x, "press") != "" { text_of(x, "press") } else { "type ${text_of(x, "type")}" }, all) for x in list_in(inner(s, "steps"))]
     let groups: Map<str, u64> = Map.new()
     let order: Vec<str> = []
     for x in all { let t = text_of(x, "to"); if t == "" { continue }; if !groups.contains(t) { order.push(t.clone()) }; groups.insert(t.clone(), (groups.get_cloned(t) ?? 0) + 1) }
     let parts = [("$g: ${groups.get_cloned(g) ?? 0}") for g in order]
-    let text = "For each of them it presses ${std.text.join(steps, ", then ")}.${if parts.is_empty() { "" } else { "\n\n${std.text.join(parts, "\n")}" }}"
-    ("Let Claude do this ${all.len()} ${if all.len() == 1 { "time" } else { "times" }}?", if text.len() > 700 { "${text[0..text.floor_char_boundary(690)]}…" } else { text })
+    let text = "${if all.len() == 1 { "It" } else { "For each of them it" }} presses ${std.text.join(steps, ", then ")}.${if parts.is_empty() { "" } else { "\n\n${std.text.join(parts, "\n")}" }}"
+    (if all.len() == 1 { "Let Claude do this?" } else { "Let Claude do this ${all.len()} times?" }, if text.len() > 700 { "${text[0..text.floor_char_boundary(690)]}…" } else { text })
 }
 fn Tiny.each_on(mut b: Tiny, id: u32) needs { Web, std.sys.Clock } {
     let i = b.job_at(id) ?? return
@@ -118,5 +149,5 @@ test "what can't be taken back is known" {
 }
 test "a routine is told in full before it runs" {
     let (title, text) = about_each(std.json.Value.parse("{\"steps\":[\"Share\",{\"press\":\"{to}\"}],\"for\":[{\"n\":1,\"to\":\"Books\"},{\"n\":2,\"to\":\"Tools\"},{\"n\":3,\"to\":\"Books\"}]}") ?? std.json.Value.Null)
-    assert title == "Let Claude do this 3 times?" && text == "For each of them it presses “Share”, then “{to}”.\n\nBooks: 2\nTools: 1"
+    assert title == "Let Claude do this 3 times?" && text == "For each of them it presses “Share”, then “Books” or “Tools”.\n\nBooks: 2\nTools: 1"
 }

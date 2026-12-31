@@ -10,7 +10,7 @@ const ALL = `news ads ours pages store worlds under tasks bars pops panels outsi
   lastPop popNext asleep noteAway noteTold noteAt noteSpan held firstNames never keepsPasswords vaultList moved planKept planTry planWaits pressed_ opened_ popsStopped popsFree popHosts popLet popSigns popsOf actsKey
   lastPull pulledFiles looked hots hotNr handView overMouse lightsOff waits_ snap lacks fetching remembers shields shieldTurn adLinks dressed siteSet siteFile autoUsual stopped updatesOn previewsOn updBusy updNew
   updStaged updState updSaid updClock commandsIn commandsFrom app_ windowMade alphaSet policySet frontWas spacesOn desks deskNow
-  requests_ hearing tellsMoves ownMoves carriedOn heldByTest placingFloats droppedAt spots spotsGone pullPic pullOf pullSmall pullOver pullFront pullWait rollsOn jelly jellyBy jellyRuns jellyMost jellyTurns`.split(/\s+/);
+  requests_ hearing tellsMoves ownMoves carriedOn heldByTest placingFloats droppedAt spots spotsGone pullPic pullOf pullSmall pullOver pullFront pullWait rollsOn shapedBy shapeRuns shapeWas shapeIs shapeTo shapeBegan shapeTakes shapeOf shapeRests`.split(/\s+/);
 const kept = new Set; for (const f of readdirSync(from).filter(f => /\.(m|h)$/.test(f))) for (let l of text(f).split('\n')) {
   if (/^\s/.test(l)) continue; l = l.replace(/@?"(\\.|[^"\\])*"/g, '""').replace(/\/\/.*/, ''); let deep = 0, top = ''; for (const c of l) { if (c === '{') deep++; if (!deep) top += c; if (c === '}') deep--; }
   for (const m of top.matchAll(/\bstatic\s+([^;]*?);/g)) { const d = m[1]; if (/\bconst\b/.test(d)) continue; const block = d.match(/\(\*(\w+)\)\(/); if (block) { kept.add(block[1]); continue; } if (/\(/.test(d.replace(/=.*/, '').replace(/<[^=]*>/g, ''))) continue;

@@ -156,6 +156,8 @@ fn Tiny.drop_visits(mut b: Tiny, lines: Vec<str>) needs { std.sys.Fs, std.sys.Ra
         let id = hash_of(b.seal, u)
         if !ids.contains(id) { ids.push(id) }
         b.closed.retain({ c => c != u })
+        for k in 0..b.gone.len() { b.gone[k].tabs.retain({ x => x.1.url != u }) }
+        b.gone.retain({ g => !g.tabs.is_empty() })
         if !hosts.contains(host_of(u)) { let _ = b.icons.remove(host_of(u)) }
     }
     b.keep_icons()
