@@ -58,6 +58,8 @@ fn marks_of(text: str) -> str {
     let roots = (std.json.Value.parse(text) ?? return "[]").get("roots") ?? return "[]"
     let out: Vec<str> = []
     for r in ["bookmark_bar", "other", "synced"] { marks_in(kids_of(roots.get(r) ?? std.json.Value.Null, "children"), "", mut out, 0) }
+    // Opera has more places, each with a name of its own: what is on its start page, and what isn't in the bar. Its bin stays there.
+    if (roots.get("custom_root") ?? std.json.Value.Null) is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != "trash" { marks_in(kids_of(values[i], "children"), if keys[i] == "speedDial" { "Speed Dial" } else { "" }, mut out, 0) } } }
     "[${std.text.join(out, ",")}]"
 }
 fn say_places(kind: str) -> u8 needs { std.sys.Stdio } {
@@ -82,4 +84,8 @@ test "folders in folders of Arc" {
 test "bookmarks in folders" {
     assert marks_of("{\"roots\":{\"bookmark_bar\":{\"children\":[{\"type\":\"url\",\"name\":\"M\",\"url\":\"https://m.example/\"},7,{\"type\":\"folder\",\"name\":\"Deep\",\"children\":[{\"type\":\"url\",\"name\":\"I\",\"url\":\"https://i.example/\"},{\"type\":\"url\",\"url\":\"javascript:x\"}]}]},\"other\":3}}") == "[{\"url\":\"https://m.example/\",\"title\":\"M\",\"folder\":\"\"},{\"url\":\"https://i.example/\",\"title\":\"I\",\"folder\":\"Deep\"}]"
     assert marks_of("{\"roots\":[]}") == "[]"
+    let opera = marks_of("{\"roots\":{\"bookmark_bar\":{\"children\":[{\"type\":\"url\",\"name\":\"B\",\"url\":\"https://b.example/\"}]},\"custom_root\":{\"speedDial\":{\"children\":[{\"type\":\"url\",\"name\":\"S\",\"url\":\"https://s.example/\"}]},\"trash\":{\"children\":[{\"type\":\"url\",\"name\":\"T\",\"url\":\"https://t.example/\"}]},\"userRoot\":{\"children\":[{\"type\":\"url\",\"name\":\"U\",\"url\":\"https://u.example/\"}]},\"pinboard\":7}}}")
+    let all = ["${text_of(p, "title")}:${text_of(p, "folder")}" for p in list_in(std.json.Value.parse(opera) ?? std.json.Value.Null)]
+    assert all.len() == 3 && all.contains("B:") && all.contains("S:Speed Dial") && all.contains("U:")
+    assert marks_of("{\"roots\":{\"custom_root\":[1]}}") == "[]"
 }
