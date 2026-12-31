@@ -5,7 +5,7 @@ namespace tiny
 /// key | who | kind | values | page of Settings | label | about it | what the chat is told
 /// who: chat, or own for what only the person changes. kind: pick (value=Label, the first is how it came), on (empty is on, off is off), num (from-to),
 /// colour, order (names of the parts, see `arranged` in the interface), words. Without a label a page of Settings draws it by itself, or it isn't shown.
-const SETS: [str; 61] = [
+const SETS: [str; 64] = [
     "look|chat|pick|=As the Mac,light=Light,dark=Dark|look|||light, dark, or empty for as the Mac",
     "accent|chat|colour||look|||a colour as #rrggbb, or empty",
     "glass|chat|num|0-100|look|||0 clear to 100 solid",
@@ -15,13 +15,13 @@ const SETS: [str; 61] = [
     "side|chat|pick|=Open,folded=Folded|look|||folded or empty, for the column of tabs",
     "sidewide|chat|num|160-420|look|||width of the column of tabs, 160 to 420, usually 226",
     "tabs|chat|pick|=At the left,right=At the right,top=In a row on top|tabs|Where tabs are||top for tabs in a row across the top, right for the column at the right, empty for the column at the left",
-    "panelside|chat|pick|=At the right,left=At the left|look|Chat and side panel||left or empty, for where the chat and the side panel stand",
+    "panelside|chat|pick|=At the right,left=At the left|look|Chat and Panel||left or empty, for where the chat and the side panel stand",
     "panelwide|chat|num|300-720|look|||width of the chat, 300 to 720, usually 372",
     "bar|chat|pick|=Above the page,side=In the sidebar|look|||empty for the toolbar with the address above the page, or side to have it in the sidebar, with the address in the menu of the tab",
     "barset|chat|words||look|||the buttons beside the address, all of them in their order, or none, or empty for the usual copy,mark,site: hide, copy, share, mark, pin, split, read, translate, mute, print, site, where site is the menu of the site (other buttons there are a build, which adds to barTools)",
     "sitemenu|chat|order|copy,share,mark,pin,ads,popups,video,memory,hide,site,buttons,secure|menus|Menu of the site||LIST of the menu of the site",
     "pagemenu|chat|order|newtab,split,peek,private,download,copylink,cleanlink,summarise,openimage,saveimage,copyimage,imagetext,searchimage,askimage,copy,ask,explain,search,back,forward,reload,askthis,hide,features,share,rest,inspect|menus|Right-click on a page||LIST of the right-click menu of pages",
-    "tabmenu|chat|order|address,duplicate,rename,pin,split,group,move,ungroup,mute,sleep,close,others,below|menus|Right-click on a tab||LIST of the menu of a tab",
+    "tabmenu|chat|order|address,site,duplicate,rename,pin,split,group,move,ungroup,mute,sleep,close,others,below|menus|Right-click on a tab||LIST of the menu of a tab",
     "groupmenu|chat|order|color,rename,icon,new,chat,separate,duplicate,links,bookmark,close|menus|Right-click on a group||LIST of the menu of a group of tabs",
     "stackmenu|chat|order|chat,separate,arrange,rename,close|menus|Right-click on tabs side by side||LIST of the menu of tabs side by side",
     "card|chat|pick|=After a moment,now=At once,late=After a second,off=Never|tabs|Card of a tab|What it is and what can be done with it, when the mouse rests there|the card that shows when the mouse rests on a tab: now, late, off, or empty",
@@ -38,6 +38,9 @@ const SETS: [str; 61] = [
     "start|chat|pick|=Your tabs from last time,empty=An empty window||||empty to start without the tabs of last time",
     "autoplay|chat|pick|=As the page wants,quiet=Only without sound,block=Never by themselves|sites|Videos that start by themselves|Single websites can differ|videos that start by themselves: quiet for only without sound, block for never, empty for as the page wants",
     "arrange|chat|pick|=By itself,row=Side by side,column=One below the other,grid=In a grid|tabs|Pages shown together|How they stand. A right-click on such tabs changes one of them|how pages that are shown together stand: row for all next to each other, column for one below the other, grid for squares, or empty",
+    "sameopen|chat|pick|=Turn to its tab,again=Open it again|tabs|A site that is open already|When you pick it in the address box|again so that a site that is open already is opened once more from the address box, empty for turning to its tab",
+    "addressclick|chat|pick|=Edits it,menu=Edits it and brings the menu|look|A click on the address||menu so that a click on the address also brings the menu of the site, empty for only editing the address; the menu is at the button with the sliders",
+    "meanwhile|chat|pick|=By itself,add=Always joins it,wait=Always waits|general|What you say while something is built|By itself: what is about it joins it, all else comes afterwards|add so that whatever is said while a feature is built joins that work, wait so that it always comes afterwards, empty for deciding by itself",
     "newtab|chat|pick|=At the end,next=Next to the one in front|tabs|New tabs open||next so that new tabs open next to the one in front, empty for the end",
     "shortcuts|chat|words|||||words that search a site from the address box, as word=address with %s where the search goes, with spaces between: yt=https://www.youtube.com/results?search_query=%s; keep the ones that are there",
     "settingsin|chat|pick|=In a tab,window=In a small window|look|Settings open||window so that the settings open in a small window over the page, empty for a tab of their own",

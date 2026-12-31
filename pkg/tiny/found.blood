@@ -1,0 +1,63 @@
+/// What features find in the lists of websites. Only counts and which kind of trouble there was are kept, so that whoever builds can be told how it went on the
+/// real website, without a word that a stranger wrote.
+namespace tiny
+
+struct Found { feature: u32, open: bool = false, count: u32 = 0, none: bool = false, needs: str = "", trouble: str = "", sifted: bool = false, all: u32 = 0, fit: u32 = 0, says: str = "" }
+
+fn Tiny.found_of(mut b: Tiny, id: u32) -> u64 {
+    if b.found.find_index({ f => f.feature == id }) is .Some(i) { return i }
+    b.found.push(Found { feature: id })
+    b.found.len() - 1
+}
+fn Tiny.has_listed(mut b: Tiny, tag: str, status: u32, v: str) needs { Web, std.sys.Clock } {
+    let parts = tag.split(":")
+    if parts.len() < 3 { return }
+    let (n, id) = ((std.num.parse_u64(parts[1]) ?? 0).to_u32(), (std.num.parse_u64(parts[2]) ?? 0).to_u32())
+    let i = b.found_of(id)
+    b.found[i].open = false
+    let said = std.json.Value.parse(v) ?? std.json.Value.Null
+    if status != 200 { b.found[i].trouble = "closed" } else {
+        b.found[i].trouble = ""
+        b.found[i].count = (said.get("items") ?? std.json.Value.Null).len().to_u32()
+        b.found[i].none = is_on(said, "none")
+        let needs = text_of(said, "needs")
+        b.found[i].needs = if needs is "check" | "sign-in" | "elsewhere" | "refused" { needs } else { "" }
+    }
+    b.reply(n, status == 200, if status == 200 { v.clone() } else { quoted(v) })
+}
+fn Tiny.sifted(mut b: Tiny, id: u32, all: u32, fit: u32, says: str) {
+    let i = b.found_of(id)
+    b.found[i].sifted = true
+    b.found[i].all = all
+    b.found[i].fit = fit
+    b.found[i].says = says[0..says.floor_char_boundary(std.num.min(says.len(), 240))].clone()
+}
+
+/// How it went with the website that a feature reads, once it is on.
+enum HowFound { Wait, Fine, Mend(str), Say(str, Vec<str>) }
+fn Tiny.how_found(b: Tiny, i: u64) -> HowFound needs { std.sys.Clock } {
+    let c = b.jobs[i].draft.clone()
+    if c.reads.is_empty() || !(c.applet.contains(".list(") || c.face_js.contains(".list(")) { return .Fine }
+    let k = b.found.find_index({ f => f.feature == c.id }) ?? { return if std.sys.Clock.now() < b.jobs[i].live_at + 5_000_000_000 { .Wait } else { .Fine } }
+    let f = b.found[k].clone()
+    if f.open { return if std.sys.Clock.now() < b.jobs[i].live_at + 32_000_000_000 { .Wait } else { .Fine } }
+    let site = if c.reads[0].starts_with("www.") { c.reads[0][4..c.reads[0].len()].clone() } else { c.reads[0].clone() }
+    if f.trouble != "" { return .Say("$site didn’t open just now. It tries again by itself.", []) }
+    match f.needs {
+        "check" => return .Say("$site wants to know first whether you’re a person. Open it in a tab, answer that, and then refresh this.", ["Open $site"])
+        "sign-in" | "elsewhere" => return .Say("$site wants you to sign in first. Do that in a tab, and then refresh this.", ["Open $site"])
+        "refused" => return .Say("$site doesn’t let itself be read right now. It tries again by itself. If it stays like that, open it in a tab once.", ["Open $site"])
+        _ => {}
+    }
+    if f.count == 0 && !f.none { return .Mend("theseus.list found no list on the page at the address that you gave it, and the page doesn’t say that there are no results. The address may be wrong, or lead to a page without a list.") }
+    // It sifts a moment after it has read.
+    if !f.sifted && f.count > 0 && (c.applet.contains(".sift(") || c.face_js.contains(".sift(")) && std.sys.Clock.now() < b.jobs[i].live_at + 32_000_000_000 { return .Wait }
+    if f.count == 0 { return .Say("There is nothing of that on $site right now.", if b.jobs[i].words.starts_with("Tell me when") { [] } else { ["Tell me when one comes"] }) }
+    if f.sifted && f.fit == 0 { return .Say("On $site right now: ${f.says}", [x.clone() for x in ["Show the nearest ones", "Tell me when one comes"] if !b.jobs[i].words.starts_with(x)]) }
+    .Fine
+}
+/// What was found on the website, at the card also while that is folded, and what they may well want next, as buttons below.
+fn Tiny.offer_next(mut b: Tiny, i: u64, found: str, next: Vec<str>) {
+    let k = b.thread_at(b.jobs[i].thread) ?? return
+    if b.threads[k].log.find_index({ n => n.id == b.jobs[i].note }) is .Some(n) { b.threads[k].log[n].next = next.clone(); b.threads[k].log[n].found = found.clone() }
+}

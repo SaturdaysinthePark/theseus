@@ -25,6 +25,59 @@ fn visit_has(l: str, words: Vec<str>) -> bool {
 /// What was typed, as the words that all have to be there.
 fn typed_words(s: str) -> Vec<str> { [w.clone() for w in std.text.lower(s).split(" ") if w != ""] }
 
+/// Whether a word of `s` begins at this byte. Scripts without spaces, such as Chinese, have no beginnings, so each place there is one.
+fn begins_at(s: str, i: u64) -> bool {
+    if i == 0 { return true }
+    let c = s.byte(i - 1)
+    if c >= 128 { return s.byte(i) >= 228 }
+    !(c >= 97 && c <= 122 || c >= 48 && c <= 57)
+}
+fn fit_in(s: str, w: str) -> u32 {
+    let best = 0u32
+    let i = 0u64
+    while i + w.len() <= s.len() {
+        let k = s[i..s.len()].find(w) ?? break
+        if begins_at(s, i + k) { return if i + k == 0 { 3 } else { 2 } }
+        best = 1
+        i += k + 1
+        while i < s.len() && s.byte(i) >= 128 && s.byte(i) < 192 { i += 1 }
+    }
+    best
+}
+/// How well a page fits what is typed: 3 its site or name begins with it, 2 a word there does, 1 it is somewhere inside, 0 not at all. The word
+/// that fits least counts. One or two letters are inside of nearly everything, so there only beginnings count. The same is in private.js.
+fn fits(url: str, title: str, words: Vec<str>) -> u32 {
+    let u = std.text.lower(url)
+    for h in ["https://", "http://"] { if u.starts_with(h) { u = u[h.len()..u.len()].clone(); break } }
+    if u.starts_with("www.") { u = u[4..u.len()].clone() }
+    let t = std.text.lower(title)
+    let site = u.split("/")[0].clone()
+    let least = 3u32
+    let typed = 0u64
+    for w in words { typed += w.len() }
+    for w in words {
+        let n = std.num.max(fit_in(site, w), fit_in(t, w))
+        // Deep in an address nearly everything can be found, so it only counts as inside, but for one that is typed as an address.
+        if n < 3 && w.contains("/") && u.starts_with(w) { n = 3 }
+        if n == 0 && u.contains(w) { n = 1 }
+        if n == 1 && typed < 3 { n = 0 }
+        least = std.num.min(least, n)
+    }
+    least
+}
+test "beginnings fit better than what is inside" {
+    let f: fn(str, str, str) -> u32 = { u, t, w => fits(u, t, typed_words(w)) }
+    assert f("https://www.kotaku.com/", "Kotaku - Gaming", "ko") == 3
+    assert f("https://graphicriver.net/x", "Megumi Kosa Templates", "ko") == 2
+    assert f("https://www.amazon.com/x?k=ko", "Adjustable Guitar Stand", "ko") == 0
+    assert f("https://pixellab.ai/", "Tokyo nights", "ko") == 0 && f("https://pixellab.ai/", "Tokyo nights", "oky") == 1
+    assert f("https://news.ycombinator.com/", "Hacker News", "hacker") == 3 && f("https://news.ycombinator.com/", "Hacker News", "news hack") == 3
+    assert f("https://a.example/deep/thing", "x", "a.example/deep") == 3 && f("https://a.example/deep/thing", "x", "thing") == 1
+    assert f("https://a.example/", "x", "") == 3 && f("https://a.example/", "x", "owl") == 0
+    assert f("https://a.example/", "离线测试", "测试") == 2 && f("https://a.example/", "École", "cole") == 1 && f("https://a.example/", "École", "école") == 3
+    for odd in ["é", "\"", "/", "测", "https://", "www."] { let _ = f("https://é.example/测é", "é测\"", odd) }
+}
+
 test "a visit is found by its address and its name" {
     let l = visit_line("https://en.wikipedia.org/wiki/Theseus", "Theseus, Hero – Wikipedia", "1798593808123")
     for good in ["theseus", "WIKIPEDIA theseus", "hero wiki", "en.wikipedia.org/wiki", "", "  hero  ", "theseus,"] { assert visit_has(l, typed_words(good)) }
