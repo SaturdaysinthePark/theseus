@@ -1,6 +1,6 @@
 // The app, its one window, the glass behind it, and the wait for whatever happens next. All else is drawn by the web view that fills the window.
 static BOOL leaving, commandsIn; static dispatch_source_t commandsFrom; static NSView *glassy, *frosty, *ground_;
-static NSInteger deskWith(NSWindow *w); static void deskSeen(void); static void frameSoon(void); static void carriedAbout(void); static void jellyAbout(void); static BOOL secretWin; static void litOut(void); static void litAgain(void); static void forEvent(NSEvent *e, void (NS_NOESCAPE ^f)(void));
+static NSInteger deskWith(NSWindow *w); static void deskSeen(void); static void frameSoon(void); static void carriedAbout(void); static BOOL secretWin; static void litOut(void); static void litAgain(void); static void forEvent(NSEvent *e, void (NS_NOESCAPE ^f)(void));
 @interface TinyApp : NSObject <NSApplicationDelegate, NSWindowDelegate> @end
 @implementation TinyApp
 // Blood ends the program itself, once all is kept. So the Mac is told no, and the wait ends.
@@ -12,7 +12,7 @@ static NSInteger deskWith(NSWindow *w); static void deskSeen(void); static void 
 - (NSApplicationPresentationOptions)window:(NSWindow *)w willUseFullScreenPresentationOptions:(NSApplicationPresentationOptions)o { return o | NSApplicationPresentationAutoHideToolbar | NSApplicationPresentationAutoHideMenuBar; }
 // With the last window the browser ends. Another one is closed by Blood, which has its tabs.
 - (BOOL)windowShouldClose:(NSWindow *)w { if (oneDesk()) { if (mayQuit()) [self go]; } else atDesk(deskWith(w), ^{ tell(@{ @"k": @"closewin" }); }); return NO; }
-- (void)windowDidMove:(NSNotification *)n { atDesk(deskWith(n.object), ^{ frameSoon(); if ([n.name isEqual:NSWindowDidMoveNotification]) { carriedAbout(); jellyAbout(); } }); }
+- (void)windowDidMove:(NSNotification *)n { atDesk(deskWith(n.object), ^{ frameSoon(); if ([n.name isEqual:NSWindowDidMoveNotification]) carriedAbout(); }); }
 - (void)windowDidResize:(NSNotification *)n { [self windowDidMove:n]; }
 - (void)windowDidMiniaturize:(NSNotification *)n { [self windowDidMove:n]; }
 - (void)windowDidDeminiaturize:(NSNotification *)n { [self windowDidMove:n]; }

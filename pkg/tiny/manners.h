@@ -28,7 +28,11 @@ static void outwards(NSURL *u, WKWebView *w, NSString *from) {
 static NSMutableDictionary<NSNumber *, NSNumber *> *waits; static NSInteger waitNr;
 static void hasCome(NSNumber *nr) { [waits removeObjectForKey:nr]; }
 static void waitFor(WKWebView *w, NSNumber *nr, NSURLRequest *q) {
-    waits = waits ?: [NSMutableDictionary new]; NSNumber *mine = @(++waitNr); waits[nr] = mine; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (views[nr] != w || ![waits[nr] isEqual:mine] || !w.loading) return; [waits removeObjectForKey:nr]; if (nr.integerValue == front) note([NSString stringWithFormat:@"%@ takes long to answer", q.URL.host ?: @"The page"], @"Is a firewall on this Mac asking about Theseus?", @"Try Again", @"", 20, ^(BOOL y) { [w stopLoading]; [w loadRequest:q]; }); });
+    waits = waits ?: [NSMutableDictionary new]; NSNumber *mine = @(++waitNr); waits[nr] = mine;
+    // Right after the start one connection may hang while all others work: the page is asked for once more, on a new one, before anybody has to.
+    static NSTimeInterval up; static NSMutableSet *twice; if (!up) { up = NSProcessInfo.processInfo.systemUptime; twice = [NSMutableSet new]; }
+    if (NSProcessInfo.processInfo.systemUptime - up < 60 && [q.HTTPMethod isEqual:@"GET"] && ![twice containsObject:nr]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (views[nr] != w || ![waits[nr] isEqual:mine] || !w.loading || [twice containsObject:nr]) return; [twice addObject:nr]; [w stopLoading]; [w loadRequest:q]; });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (views[nr] != w || ![waits[nr] isEqual:mine] || !w.loading) return; [waits removeObjectForKey:nr]; if (nr.integerValue == front) note([NSString stringWithFormat:@"%@ takes long to answer", q.URL.host ?: @"The page"], @"Is a firewall on this Mac asking about Theseus?", @"Try Again", @"", 20, ^(BOOL y) { [w stopLoading]; [w loadRequest:q]; }); });
 }
 // A connection that was dropped before anything came is tried again, twice, shortly after. Only for what can be asked for twice.
 static NSMutableDictionary<NSNumber *, NSArray *> *asked_;

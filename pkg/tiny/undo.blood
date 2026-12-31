@@ -1,0 +1,119 @@
+/// Tabs that were closed just now, and ⌘Z that brings them back as they were: in their places, with their names, in their space. What was closed together
+/// comes back together. Private tabs are never remembered here. Nothing of it is written down, so it ends with the browser.
+namespace tiny
+
+/// `front` is the lasting key of the tab that was looked at when they went.
+struct Gone { desk: u32 = 0, at: u64 = 0, front: str = "", tabs: Vec<(u64, Tab)> = [] }
+
+/// Closings that follow each other so soon came from one press, as when a feature or a menu closes several one by one.
+const TOGETHER: u64 = 250_000_000
+
+fn Tiny.lay_by(mut b: Tiny, i: u64) needs { Web } { b.remember_gone(i); b.tell_gone() }
+fn Tiny.remember_gone(mut b: Tiny, i: u64) {
+    let t = b.tabs[i].clone()
+    if t.private || t.peek || !t.url.starts_with("http") && !t.url.starts_with("file") { return }
+    let more = if b.gone.is_empty() || b.apart { false } else { let k = b.gone.len() - 1; b.gone[k].desk == b.desk && b.heard_at - b.gone[k].at < TOGETHER }
+    if !more { b.gone.push(Gone { desk: b.desk }) }
+    b.apart = false
+    let k = b.gone.len() - 1
+    b.gone[k].at = b.heard_at
+    if b.gone[k].front == "" && b.active == t.id { b.gone[k].front = t.key.clone() }
+    b.gone[k].tabs.push((i, t))
+    if b.gone.len() > 40 { let _ = try b.gone.remove(0) }
+}
+/// Which of them ⌘Z would bring back here: the last ones that this window closed.
+fn Tiny.gone_here(b: Tiny) -> Option<u64> { let at: Option<u64> = .None; for k in 0..b.gone.len() { if b.gone[k].desk == b.desk { at = .Some(k) } }; at }
+fn Tiny.tell_gone(b: Tiny) needs { Web } { let n = if b.gone_here() is .Some(k) { b.gone[k].tabs.len() } else { 0 }; say("{\"do\":\"undoes\",\"n\":$n}") }
+/// A tab as it was, asleep until somebody looks at it. 0 when it is there already.
+fn Tiny.put_back(mut b: Tiny, at: u64, was: Tab) -> u32 {
+    if b.every_tab().any({ t => t.key == was.key }) { return 0 }
+    let t = was.clone()
+    t.id = b.next
+    b.next += 1
+    t.asleep = true
+    t.loading = false
+    t.sound = false
+    t.floats = false
+    t.failed = ""
+    t.from = 0
+    if t.space != b.space && !(t.space == 0 || b.spaces.any({ s => s.id == t.space }) && b.home_of(t.space) == b.desk) { t.space = b.space }
+    if b.closed.find_index({ u => u == t.url }).is_some() { let last = 0u64; for k in 0..b.closed.len() { if b.closed[k] == t.url { last = k } }; let _ = try b.closed.remove(last) }
+    let id = t.id
+    b.tabs.insert(std.num.min(at, b.tabs.len()), move t) catch { _ => {} }
+    id
+}
+fn Tiny.take_back(mut b: Tiny) needs { Web, std.sys.Random } { let front = b.put_all_back(); if front != 0 { b.show_tab(front) }; b.tell_gone() }
+/// All that went together, and which of them is to be looked at: 0 for the one that is in front anyway.
+fn Tiny.put_all_back(mut b: Tiny) -> u32 {
+    let k = b.gone_here() ?? return 0
+    let g = b.gone.remove(k) ?? return 0
+    let front = 0u32
+    let some = 0u32
+    // The last one that went comes first, so that the places are right again.
+    for n in 0..g.tabs.len() {
+        let x = g.tabs[g.tabs.len() - 1 - n].clone()
+        let id = b.put_back(x.0, x.1)
+        if id != 0 { some = id; if x.1.key == g.front { front = id } }
+    }
+    if front == 0 && b.at(b.active).is_none() { front = some }
+    front
+}
+/// ⇧⌘T: the last page that was closed, one at a time, wherever that was. When this window still knows its tab, that comes back whole.
+fn Tiny.reopen(mut b: Tiny) needs { Web, std.sys.Random } {
+    if b.secret || b.closed.is_empty() { return }
+    let u = b.closed[b.closed.len() - 1].clone()
+    if b.gone_here() is .Some(k) {
+        let n = b.gone[k].tabs.len()
+        if n > 0 && b.gone[k].tabs[n - 1].1.url == u {
+            let x = b.gone[k].tabs[n - 1].clone()
+            b.gone[k].tabs.truncate(n - 1)
+            if n == 1 { let _ = try b.gone.remove(k) }
+            b.tell_gone()
+            let id = b.put_back(x.0, x.1)
+            if id != 0 { return b.show_tab(id) }
+        }
+    }
+    let _ = b.closed.pop() ?? ""
+    b.open(u, true)
+}
+/// What closed by itself isn't something that anybody would take back.
+fn Tiny.not_gone(mut b: Tiny, key: str) needs { Web } {
+    for k in 0..b.gone.len() { b.gone[k].tabs.retain({ x => x.1.key != key }) }
+    b.gone.retain({ g => !g.tabs.is_empty() })
+    b.tell_gone()
+}
+/// Several at once. The one in front goes last, so that none of the others is shown, and loaded, on the way.
+fn Tiny.close_these(mut b: Tiny, ids: Vec<u32>) needs { Web } {
+    let own = [i for i in ids if b.at(i).is_some()]
+    let order = [i for i in own if i != b.active]
+    if own.contains(b.active) { order.push(b.active) }
+    b.apart = true
+    for i in order { b.leave(i) }
+    b.apart = false
+    b.picks = []
+}
+
+/// Closes one as `close` does, without the Mac.
+fn Tiny.gone_for_test(mut b: Tiny, id: u32) { let i = b.at(id) ?? return; b.closed.push(b.tabs[i].url.clone()); b.remember_gone(i); let _ = try b.tabs.remove(i); if b.active == id { b.active = if b.tabs.is_empty() { 0 } else { b.tabs[0].id } } }
+test "two picked tabs come back with one undo, and earlier ones after them" {
+    let b = Tiny { data: "/x", html: "", claude: "", next: 20, desk: 1, active: 3, heard_at: 9_000_000_000 }
+    let four: Vec<(u32, str)> = [(2, "a"), (3, "b"), (4, "c"), (5, "d")]
+    for (n, k) in four { b.tabs.push(Tab { id: n, key: k.clone(), url: "https://$k.example/", title: k.clone() }) }
+    let named: fn(Tiny) -> str = { b => std.text.join([t.key.clone() for t in b.tabs], "") }
+    b.apart = true
+    b.gone_for_test(5)
+    b.heard_at += 5_000_000_000
+    b.apart = true
+    b.gone_for_test(2)
+    b.gone_for_test(3)
+    assert named(b) == "c" && b.gone.len() == 2 && b.gone[1].tabs.len() == 2 && b.closed.len() == 3
+    let front = b.put_all_back()
+    assert named(b) == "abc" && b.at(front) is .Some(1) && b.tabs[1].asleep && b.closed.len() == 1
+    assert b.put_all_back() == 0 && named(b) == "abcd" && b.closed.is_empty() && b.put_all_back() == 0
+}
+test "what was closed together comes back together, in its places" {
+    let g = Gone { desk: 1, tabs: [(1, Tab { id: 3, key: "c", url: "https://c.example" }), (1, Tab { id: 4, key: "d", url: "https://d.example" })] }
+    let left: Vec<str> = ["a", "e"]
+    for n in 0..g.tabs.len() { let x = g.tabs[g.tabs.len() - 1 - n].clone(); left.insert(x.0, x.1.key.clone()) catch { _ => {} } }
+    assert std.text.join(left, "") == "acde"
+}

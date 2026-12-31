@@ -32,6 +32,8 @@ struct Job {
     /// When it asked for a yes, counted as notes are, so that what is typed after that is known to be about it.
     asked_at: u32 = 0
     goal: str = "", view: u32 = 0, steps: u32 = 0, step: str = "", trouble: str = "", look_at: u64 = 0, judged: str = "", approved: str = ""
+    /// The site on which it may send messages without being asked, until this task ends.
+    talks: str = ""
     /// What was heard of a decision so far. And an answer about the page that was begun meanwhile, in case that is what is decided.
     heard: str = "", ahead: str = "", ahead_pid: u32 = 0
     /// Building: the files are there, and only the last words are still being said. Then what a test found waits for those.
