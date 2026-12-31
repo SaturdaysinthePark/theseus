@@ -1,0 +1,60 @@
+// Firefox, and Zen, which is made from it. They keep things in another way than the browsers that are built like Chrome.
+static BOOL isFox(NSString *name) { return [@[@"Firefox", @"Zen"] containsObject:name]; }
+// Where each person's things lie: what profiles.ini names, and what lies beside, as newer ones made in Firefox itself aren't named there.
+static NSMutableArray<NSString *> *foxHomes(NSString *at) {
+    NSFileManager *m = NSFileManager.defaultManager; NSMutableOrderedSet<NSString *> *all = [NSMutableOrderedSet new]; NSString *ini = [NSString stringWithContentsOfFile:[at stringByAppendingPathComponent:@"profiles.ini"] encoding:NSUTF8StringEncoding error:nil];
+    for (NSString *part in [[ini stringByReplacingOccurrencesOfString:@"\r" withString:@""] componentsSeparatedByString:@"\n["]) { NSString *path = nil; BOOL whole = NO; for (NSString *l in [part componentsSeparatedByString:@"\n"]) { if ([l hasPrefix:@"Path="]) path = [l substringFromIndex:5]; if ([l isEqual:@"IsRelative=0"]) whole = YES; } if (path.length) [all addObject:(whole ? path : [at stringByAppendingPathComponent:path]).stringByStandardizingPath]; }
+    NSString *beside = [at stringByAppendingPathComponent:@"Profiles"]; for (NSString *p in [m contentsOfDirectoryAtPath:beside error:nil]) [all addObject:[beside stringByAppendingPathComponent:p].stringByStandardizingPath];
+    NSMutableArray *a = [NSMutableArray new]; for (NSString *h in all) for (NSString *f in @[@"places.sqlite", @"logins.json", @"extensions.json"]) if ([m fileExistsAtPath:[h stringByAppendingPathComponent:f]]) { [a addObject:h]; break; } return a;
+}
+// Bookmarks and history are in one file. Tags lie among the bookmarks as well, and stay there. Bookmarks come in the order of the bar, then of the menu.
+static void foxPlaces(NSString *home, NSMutableArray *marks, NSMutableArray *past) {
+    NSString *file = [home stringByAppendingPathComponent:@"places.sqlite"]; if (![NSFileManager.defaultManager fileExistsAtPath:file]) return; inCopy(file, ^(sqlite3 *db) {
+        NSString *(^at)(sqlite3_stmt *, int) = ^(sqlite3_stmt *q, int i) { const char *c = (const char *)sqlite3_column_text(q, i); return (c ? @(c) : nil) ?: @""; }; sqlite3_stmt *q = NULL;
+        if (sqlite3_prepare_v2(db, "WITH RECURSIVE t(id,folder,deep,way) AS (SELECT id,'',0,CASE guid WHEN 'toolbar_____' THEN '1' WHEN 'menu________' THEN '2' ELSE '3' END FROM moz_bookmarks WHERE guid IN ('toolbar_____','menu________','unfiled_____','mobile______') UNION ALL SELECT b.id,coalesce(b.title,''),deep+1,way||printf('/%08d',b.position) FROM t JOIN moz_bookmarks b ON b.parent=t.id WHERE b.type=2 AND deep<20) SELECT p.url,coalesce(nullif(b.title,''),p.title,''),t.folder FROM t JOIN moz_bookmarks b ON b.parent=t.id JOIN moz_places p ON p.id=b.fk WHERE b.type=1 AND p.url LIKE 'http%' ORDER BY t.way,b.position LIMIT 5000", -1, &q, NULL) == SQLITE_OK) while (sqlite3_step(q) == SQLITE_ROW) [marks addObject:@{ @"url": at(q, 0), @"title": at(q, 1), @"folder": at(q, 2) }];
+        sqlite3_finalize(q); q = NULL; if (sqlite3_prepare_v2(db, "SELECT url,title,last_visit_date FROM moz_places WHERE hidden=0 AND visit_count>0 AND last_visit_date>0 AND url LIKE 'http%' ORDER BY last_visit_date DESC LIMIT 3000", -1, &q, NULL) == SQLITE_OK) while (sqlite3_step(q) == SQLITE_ROW) [past addObject:@{ @"url": at(q, 0), @"title": at(q, 1), @"at": @(sqlite3_column_int64(q, 2) / 1000) }]; sqlite3_finalize(q); });
+}
+// {id, name, from} of each that the person added from Mozilla's store. Themes, languages, what came with the browser and what another program put there are left out.
+static NSArray<NSDictionary *> *foxExts(NSArray<NSString *> *homes) {
+    if (!can_ext()) return @[]; NSMutableDictionary *all = [NSMutableDictionary new]; for (NSString *h in homes) { NSDictionary *f = parsed([NSData dataWithContentsOfFile:[h stringByAppendingPathComponent:@"extensions.json"]]); for (NSDictionary *e in [f[@"addons"] isKindOfClass:NSArray.class] ? f[@"addons"] : @[]) {
+        if (![e isKindOfClass:NSDictionary.class] || ![words(e[@"type"]) isEqual:@"extension"] || ![words(e[@"location"]) isEqual:@"app-profile"] || ([e[@"foreignInstall"] isKindOfClass:NSNumber.class] && [e[@"foreignInstall"] boolValue]) || ![[NSURL URLWithString:words(e[@"sourceURI"])].host isEqual:@"addons.mozilla.org"]) continue;
+        NSString *id = words(e[@"id"]); if (all[id] || [id rangeOfString:@"^[A-Za-z0-9_.@{}-]{1,80}$" options:NSRegularExpressionSearch].location == NSNotFound) continue; NSDictionary *say = [e[@"defaultLocale"] isKindOfClass:NSDictionary.class] ? e[@"defaultLocale"] : @{}; all[id] = @{ @"id": id, @"name": extCalled(@"", @{ @"name": words(say[@"name"]) }, id), @"from": @"firefox" }; } }
+    return [all.allValues sortedArrayUsingComparator:^(NSDictionary *a, NSDictionary *b) { return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]]; }];
+}
+
+// ---- Its passwords. The key lies beside them in key4.db, itself locked with the primary password, which hardly anybody has set: then it is an empty one. Where
+// there is one, nothing is opened and nothing is asked for: the person is shown the way by Firefox's own export. How all this is written is NSS's (sftkpwd.c, pk11sdr.c).
+// The leaves of what is packed in DER, one after the other. NO when it is cut off or odd.
+static BOOL leavesOf(const uint8_t *p, const uint8_t *end, int deep, NSMutableArray<NSData *> *to) {
+    while (p < end) { if (end - p < 2 || deep > 8 || to.count > 20) return NO; int kind = *p++; NSUInteger n = *p++; if (n & 128) { int k = n & 127; if (k > 3 || k > end - p) return NO; n = 0; while (k--) n = n << 8 | *p++; } if (n > (NSUInteger)(end - p)) return NO; if (kind == 0x30) { if (!leavesOf(p, p + n, deep + 1, to)) return NO; } else [to addObject:[NSData dataWithBytes:p length:n]]; p += n; } return YES;
+}
+static NSData *ofHex(const char *h) { NSMutableData *d = [NSMutableData new]; for (unsigned v; sscanf(h, "%2x", &v) == 1; h += 2) { uint8_t b = v; [d appendBytes:&b length:1]; } return d; }
+static NSMutableData *uncbc(NSData *locked, const void *key, size_t size, NSData *iv) { BOOL aes = size == 32; if (iv.length != (aes ? 16 : 8) || !locked.length) return nil; NSMutableData *o = [NSMutableData dataWithLength:locked.length]; size_t n = 0; if (CCCrypt(kCCDecrypt, aes ? kCCAlgorithmAES : kCCAlgorithm3DES, kCCOptionPKCS7Padding, key, size, iv.bytes, locked.bytes, locked.length, o.mutableBytes, o.length, &n) != kCCSuccess) { [o resetBytesInRange:NSMakeRange(0, o.length)]; return nil; } o.length = n; return o; }
+// Opens what key4.db has locked. `salt` is the one of the whole file, with the primary password behind it if there were one. Firefox before 73 wrote it the second way.
+static NSMutableData *foxUnwrap(NSData *der, NSData *salt) {
+    NSMutableArray<NSData *> *l = [NSMutableArray new]; if (!der.length || !leavesOf(der.bytes, (const uint8_t *)der.bytes + der.length, 0, l)) return nil; unsigned char h[20], k[40]; NSMutableData *o = nil; CC_SHA1(salt.bytes, (CC_LONG)salt.length, h);
+    if (l.count == 9 && [l[0] isEqual:ofHex("2a864886f70d01050d")] && [l[5] isEqual:ofHex("2a864886f70d0209")] && [l[6] isEqual:ofHex("60864801650304012a")]) {
+        uint64_t turns = 0; for (NSUInteger i = 0; i < l[3].length && i < 5; i++) turns = turns << 8 | ((const uint8_t *)l[3].bytes)[i]; if (!turns || turns > 5000000) return nil; NSMutableData *iv = ofHex("040e").mutableCopy; if (l[7].length == 16) iv.length = 0; [iv appendData:l[7]];
+        if (CCKeyDerivationPBKDF(kCCPBKDF2, (const char *)h, 20, l[2].bytes, l[2].length, kCCPRFHmacAlgSHA256, (unsigned)turns, k, 32) == kCCSuccess) o = uncbc(l[8], k, 32, iv);
+    } else if (l.count == 4 && [l[0] isEqual:ofHex("2a864886f70d010c050103")] && l[1].length <= 20) {
+        NSMutableData *a = [NSMutableData dataWithBytes:h length:20], *wide = l[1].mutableCopy; [a appendData:l[1]]; unsigned char c[20], t[20]; CC_SHA1(a.bytes, (CC_LONG)a.length, c); wide.length = 20; NSMutableData *b = wide.mutableCopy; [b appendData:l[1]]; CCHmac(kCCHmacAlgSHA1, c, 20, b.bytes, b.length, k); CCHmac(kCCHmacAlgSHA1, c, 20, wide.bytes, 20, t); b = [NSMutableData dataWithBytes:t length:20]; [b appendData:l[1]]; CCHmac(kCCHmacAlgSHA1, c, 20, b.bytes, b.length, k + 20);
+        o = uncbc(l[3], k, 24, [NSData dataWithBytes:k + 32 length:8]); }
+    memset_s(k, sizeof k, 0, sizeof k); memset_s(h, sizeof h, 0, sizeof h); return o;
+}
+// The keys of one person by their name and length, as newer ones have two of one name. nil when a primary password is set, and none when the file can't be read.
+static NSDictionary<NSData *, NSMutableData *> *foxKeys(NSString *file) {
+    NSMutableDictionary *keys = [NSMutableDictionary new]; __block BOOL shut = NO; if ([NSFileManager.defaultManager fileExistsAtPath:file]) inCopy(file, ^(sqlite3 *db) { NSData *(^at)(sqlite3_stmt *, int) = ^(sqlite3_stmt *q, int i) { return [NSData dataWithBytes:sqlite3_column_blob(q, i) length:sqlite3_column_bytes(q, i)]; }; sqlite3_stmt *q = NULL; NSData *salt = nil;
+        if (sqlite3_prepare_v2(db, "SELECT item1,item2 FROM metaData WHERE id='password'", -1, &q, NULL) == SQLITE_OK && sqlite3_step(q) == SQLITE_ROW) { salt = at(q, 0); shut = ![foxUnwrap(at(q, 1), salt) isEqual:[@"password-check" dataUsingEncoding:NSUTF8StringEncoding]]; } sqlite3_finalize(q); q = NULL; if (!salt || shut) return;
+        if (sqlite3_prepare_v2(db, "SELECT a102,a11 FROM nssPrivate WHERE length(a102)>0 AND length(a11) BETWEEN 1 AND 2000 LIMIT 50", -1, &q, NULL) == SQLITE_OK) while (sqlite3_step(q) == SQLITE_ROW) { NSMutableData *k = foxUnwrap(at(q, 1), salt), *name = at(q, 0).mutableCopy; uint8_t n = k.length; if (n != 24 && n != 32) continue; [name appendBytes:&n length:1]; keys[name] = k; } sqlite3_finalize(q); });
+    return shut ? nil : keys;
+}
+static NSMutableData *foxOpened(NSData *der, NSDictionary<NSData *, NSMutableData *> *keys) {
+    NSMutableArray<NSData *> *l = [NSMutableArray new]; if (!der.length || !leavesOf(der.bytes, (const uint8_t *)der.bytes + der.length, 0, l) || l.count != 4) return nil; uint8_t n = [l[1] isEqual:ofHex("60864801650304012a")] ? 32 : [l[1] isEqual:ofHex("2a864886f70d0307")] ? 24 : 0; NSMutableData *name = l[0].mutableCopy; [name appendBytes:&n length:1]; NSData *k = keys[name]; return k ? uncbc(l[3], k.bytes, n, l[2]) : nil;
+}
+// Adds what one person has there, the passwords still locked, each with the keys that open it.
+static void foxLogins(NSString *home, NSMutableArray<NSDictionary *> *to, Moved *n) {
+    NSString *file = [home stringByAppendingPathComponent:@"logins.json"]; if (![NSFileManager.defaultManager fileExistsAtPath:file]) return; NSDictionary *all = parsed([NSData dataWithContentsOfFile:file]); if (![all[@"logins"] isKindOfClass:NSArray.class]) { n->broken++; return; } if (![all[@"logins"] count]) return;
+    NSDictionary *keys = foxKeys([home stringByAppendingPathComponent:@"key4.db"]); if (!keys) { n->sealed++; return; } for (NSDictionary *l in all[@"logins"]) { if (![l isKindOfClass:NSDictionary.class] || !words(l[@"encryptedPassword"]).length) continue; NSURL *url = [NSURL URLWithString:words(l[@"hostname"])]; NSString *site = url ? siteOf(url) : @""; if (!site.length) { if ([url.scheme isEqual:@"http"]) n->bare++; continue; }
+        NSData *(^raw)(NSString *) = ^(NSString *k) { return [[NSData alloc] initWithBase64EncodedString:words(l[k]) options:0] ?: [NSData new]; }; NSData *who = foxOpened(raw(@"encryptedUsername"), keys); NSString *user = who ? [[NSString alloc] initWithData:who encoding:NSUTF8StringEncoding] : nil; if (!user) { n->shut++; continue; } if (user.length >= 300) continue; [to addObject:@{ @"account": [NSString stringWithFormat:@"%@ %@", site, user], @"locked": raw(@"encryptedPassword"), @"at": [l[@"timePasswordChanged"] isKindOfClass:NSNumber.class] ? l[@"timePasswordChanged"] : @0, @"keys": keys }]; }
+}
+static void foxForget(NSArray<NSDictionary *> *all) { for (NSDictionary *l in all) for (NSMutableData *k in [l[@"keys"] allValues]) [k resetBytesInRange:NSMakeRange(0, k.length)]; }

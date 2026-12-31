@@ -1,0 +1,192 @@
+/// What the developer tools would show of a page, sifted for the one who reads: what is stuck, what failed, what was stopped, and what the page itself complains of.
+/// A page asks for hundreds of things and writes thousands of lines, of which a few matter. So the same things are counted once, the ones that matter come
+/// first, and the rest is only told in numbers. All of it was written by strangers: it goes to the one who has no tools, as the text of a page does.
+/// Nothing that signs somebody in goes along: values in addresses and long random words are cut out before anybody reads them.
+namespace tiny
+
+/// A word that looks like a key, a number of a session, or the like: long, and with letters and digits mixed.
+fn looks_secret(w: str) -> bool {
+    if w.len() < 20 { return false }
+    let digits = 0u32
+    let letters = 0u32
+    for c in w.chars() { if c >= '0' && c <= '9' { digits += 1 } else if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' { letters += 1 } else if !(c == '-' || c == '_' || c == '.' || c == '~' || c == '+' || c == '%') { return false } }
+    digits > 2 && letters > 2 || w.len() > 40
+}
+/// An address without what somebody could use: of what comes after ? only the names stay.
+fn plain_url(u: str) -> str {
+    let at = u.find("?") ?? u.len()
+    let (path, rest) = (u[0..at].clone(), if at < u.len() { u[at + 1..u.len()].clone() } else { "" })
+    let parts = [if looks_secret(p) || p.contains("@") { "…" } else { p.clone() } for p in path.split("#")[0].split("/")]
+    let names: Vec<str> = []
+    if rest != "" { for q in rest.split("#")[0].split("&") { let n = q.split("=")[0].clone(); if n != "" && n.len() < 24 && !looks_secret(n) && !names.contains(n) && names.len() < 5 { names.push(n) } } }
+    let out = "${std.text.join(parts, "/")}${if names.is_empty() { if rest == "" { "" } else { "?…" } } else { "?${std.text.join(names, "&")}…" }}"
+    out[0..out.floor_char_boundary(std.num.min(out.len(), 180))].clone()
+}
+/// Words that a page wrote, with addresses and secrets in them made plain.
+fn plain_words(s: str) -> str {
+    let out: Vec<str> = []
+    let hide = false
+    for w in s.replace("\n", " ").replace("\t", " ").split(" ") {
+        if w == "" { continue }
+        let low = std.text.lower(w)
+        // "Authorization: Bearer abc": both what follows the name and what follows the kind.
+        if hide { out.push("…"); hide = low is "bearer" | "basic" | "token"; continue }
+        if low == "bearer" || low == "basic" || low.ends_with("token:") || low.ends_with("password:") || low.ends_with("cookie:") || low.ends_with("authorization:") { hide = true }
+        out.push(if low.contains("http://") || low.contains("https://") { let i = low.find("http") ?? 0; let i = w.floor_char_boundary(std.num.min(i, w.len())); "${w[0..i]}${plain_url(w[i..w.len()].clone())}" } else if looks_secret(w) || w.contains("@") && w.contains(".") && !w.contains("/") { "…" } else { w.clone() })
+    }
+    let all = std.text.join(out, " ")
+    all[0..all.floor_char_boundary(std.num.min(all.len(), 320))].clone()
+}
+test "nothing that signs somebody in is passed on" {
+    assert plain_url("https://a.example/x/search?q=my+illness&token=abc#frag") == "https://a.example/x/search?q&token…"
+    assert plain_url("https://a.example/u/9f8e7d6c5b4a39281706f5e4d3/me.json") == "https://a.example/u/…/me.json" && plain_url("https://a.example/reset/ada@b.example") == "https://a.example/reset/…"
+    assert plain_url("https://a.example/log?AUtExfDtjR8SP7ISziLCwwTmKf2rk8T5") == "https://a.example/log?…" && plain_url("/a/b") == "/a/b" && plain_url("") == ""
+    let w = plain_words("Failed https://a.example/x?key=S3CRET at app.js:12 Authorization: Bearer eyJhbGciOi123.x for ada@b.example")
+    assert !w.contains("S3CRET") && !w.contains("eyJ") && !w.contains("ada@") && w.contains("app.js:12") && w.contains("https://a.example/x?key…")
+    for odd in ["é?é=é", "?", "http", "HTTPS://É?x", "https://", "=&?&=", "…"] { let _ = plain_words(odd); let _ = plain_url(odd) }
+}
+
+fn kind_name(k: u32) -> str { match k { 3 => "page", 4 => "script to script", 5 => "data", 6 => "font", 7 => "image", 8 => "video or sound", 9 => "log", 10 => "script", 11 => "style", 1 => "data", 2 => "policy report", 0 => "other", 12 => "live connection", _ => "other" } }
+
+struct Asked { url: str, how: str, kind: u32, status: u32, took: u64, open: bool, stopped: bool, wrong: str, times: u32 = 1 }
+/// What happened to one, in a word that sorts: the higher the more it matters.
+fn Asked.matters(a: Asked) -> u32 {
+    if a.stopped { return 5 }
+    if a.open { return if a.took > 2500 { if a.kind is 1 | 3 | 5 { 10 } else { 7 } } else { 1 } }
+    if a.wrong != "" && a.wrong != "cancelled" || a.status >= 500 { return 9 }
+    if a.status >= 400 { return if a.kind is 1 | 3 | 5 | 10 | 11 { 8 } else { 4 } }
+    if a.took > 4000 { return 6 }
+    if a.wrong == "cancelled" { return 2 }
+    0
+}
+fn Asked.said(a: Asked) -> str {
+    let what = if a.stopped { "STOPPED by an ad blocker here" } else if a.open { "NO ANSWER for ${a.took / 1000} s" } else if a.wrong == "cancelled" { "given up by the page" } else if a.wrong != "" { "FAILED: ${plain_words(a.wrong)}" } else if a.status >= 400 { "ANSWERED ${a.status}${match a.status { 401 | 403 => " (not allowed)", 404 => " (not there)", 429 => " (too many requests)", 500 | 502 | 503 | 504 => " (trouble at the site)", _ => "" }}" } else { "slow, ${a.took / 1000} s" }
+    "- $what${if a.times > 1 { ", ${a.times} times" } else { "" }}: ${if a.how == "" || a.how == "GET" { "" } else { "${a.how} " }}${plain_url(a.url)}${if a.stopped { "" } else { " (${kind_name(a.kind)})" }}"
+}
+fn sift_requests(l: Vec<std.json.Value>, now: u64) -> str {
+    let all: Vec<Asked> = []
+    let fine = 0u32
+    let total = 0u32
+    for r in l {
+        let begun = number_of(r, "t").to_u64()
+        let end = number_of(r, "e").to_u64()
+        let a = Asked { url: text_of(r, "u"), how: text_of(r, "m"), kind: number_of(r, "k"), status: number_of(r, "s"), took: (if end == 0 { now } else { end }) - std.num.min(begun, if end == 0 { now } else { end }), open: end == 0 && number_of(r, "g") == 0, stopped: number_of(r, "b") == 1, wrong: text_of(r, "x") }
+        total += 1
+        if a.matters() == 0 { fine += 1; continue }
+        let same = plain_url(a.url)
+        if all.find_index({ x => x.how == a.how && x.stopped == a.stopped && x.open == a.open && x.status == a.status && plain_url(x.url) == same }) is .Some(i) { all[i].times += 1; if a.took > all[i].took { all[i].took = a.took } } else { all.push(a) }
+    }
+    if total == 0 { return "Nothing was recorded. The page was there before the browser listened, or it is a private tab." }
+    all.sort_by({ x, y => y.matters().cmp(x.matters()) })
+    let lines = [a.said() for a in all if a.matters() > 1]
+    let more = if lines.len() > 28 { lines.len() - 28 } else { 0 }
+    lines.truncate(28)
+    "$total ${if total == 1 { "request" } else { "requests" }}, $fine without trouble.${if lines.is_empty() { " None failed, none is stuck." } else { "\n${std.text.join(lines, "\n")}" }}${if more > 0 { "\n- and $more more kinds of the lesser ones" } else { "" }}"
+}
+/// Lines of a console, or mistakes nobody caught: the same one once, with how often.
+fn sift_lines(l: Vec<std.json.Value>, most: u64) -> Vec<str> {
+    let had: Vec<(str, str, u32)> = []
+    for x in l {
+        let p = list_in(x)
+        if p.len() < 2 { continue }
+        let (k, w) = (p[0].as_str() ?? "", plain_words(p[1].as_str() ?? ""))
+        if w == "" { continue }
+        if had.find_index({ h => h.0 == k && h.1 == w }) is .Some(i) { had[i].2 += 1 } else { had.push((k.clone(), w.clone(), 1)) }
+    }
+    had.truncate(most)
+    [("- ${h.0}${if h.2 > 1 { ", ${h.2} times" } else { "" }}: ${h.1}") for h in had]
+}
+fn small_number(v: std.json.Value) -> u32 { let f = v.as_f64() ?? 0.0; if f > 0.0 && f < 4_000_000.0 { f.to_u32() } else { 0 } }
+/// The elements as a tree with few lines: neighbours of one kind are counted, and what is deep, empty and hidden is left out. What the question names stays.
+fn sift_elements(nodes: Vec<std.json.Value>, words: str) -> str {
+    let wanted = [w.clone() for w in telling_words(words) if w.len() > 3]
+    let out: Vec<str> = []
+    let last = ""
+    let again = 0u32
+    for n in nodes {
+        let p = list_in(n)
+        if p.len() < 9 { continue }
+        let (deep, tag, id, cls, role, own, wide, high, shows) = (small_number(p[0]), p[1].as_str() ?? "", p[2].as_str() ?? "", p[3].as_str() ?? "", p[4].as_str() ?? "", p[5].as_str() ?? "", small_number(p[6]), small_number(p[7]), small_number(p[8]) == 1)
+        let low = std.text.lower("$id $cls $own $role")
+        let asked = wanted.any({ w => low.contains(w) })
+        let telling = own != "" || id != "" || role != "" || tag is "iframe" | "form" | "video" | "canvas" | "main" | "dialog" | "input" | "textarea" | "button"
+        if !asked && (!telling || deep > 14 || !shows && deep > 3) { continue }
+        let name = "$tag${if id == "" || looks_secret(id) { "" } else { "#$id" }}${if cls == "" || looks_secret(cls) { "" } else { ".$cls" }}${if role == "" { "" } else { "[$role]" }}"
+        let kind = "$deep $tag $cls"
+        if kind == last && !asked { again += 1; if again > 2 { continue } } else { if again > 2 { out.push("  … ${again - 2} more like these") }; last = kind; again = 0 }
+        let pad = ""
+        for _ in 0..std.num.min(deep, 10) { pad.push(" ") }
+        let says = plain_words(own)
+        out.push("$pad$name${if says == "" { "" } else { " “${says[0..says.floor_char_boundary(std.num.min(says.len(), 70))]}”" }} ${wide}x$high${if shows { "" } else { " hidden" }}")
+        if out.len() >= 150 { out.push("… and more"); break }
+    }
+    std.text.join(out, "\n")
+}
+/// All of it together, as the one who reads gets it.
+fn sift_page(v: str, words: str) -> str {
+    let d = std.json.Value.parse(v) ?? std.json.Value.Null
+    let page = std.json.Value.parse(text_of(d, "page")) ?? std.json.Value.Null
+    let console = std.json.Value.parse(text_of(d, "console")) ?? std.json.Value.Null
+    let out: Vec<str> = []
+    let state: Vec<str> = []
+    if is_on(d, "hangs") { state.push("The page doesn't answer: its scripts keep it busy, or it hangs.") }
+    if is_on(d, "loading") { state.push("It is still loading.") }
+    if text_of(page, "ready") != "" { state.push("Its document is ${text_of(page, "ready")}.") }
+    let waits = strings_of(page, "waits")
+    if !waits.is_empty() { state.push("It shows that it waits: ${std.text.join([plain_words(w) for w in waits], ", ")}.") }
+    if text_of(page, "over") != "" { state.push("Something lies over the middle of the page: ${plain_words(text_of(page, "over"))}.") }
+    if !strings_of(page, "broken").is_empty() { state.push("${strings_of(page, "broken").len()} pictures didn't load.") }
+    out.push("HOW IT STANDS\n${if state.is_empty() { "Nothing special." } else { std.text.join(state, " ") }}")
+    out.push("NETWORK, what matters first\n${sift_requests(list_in(d.get("asked") ?? std.json.Value.Null), number_of(d, "now").to_u64())}")
+    let wrongs = sift_lines(list_in(page.get("wrongs") ?? std.json.Value.Null), 16)
+    out.push("MISTAKES OF THE PAGE THAT NOBODY CAUGHT\n${if wrongs.is_empty() { "none" } else { std.text.join(wrongs, "\n") }}")
+    let lines = list_in(console.get("l") ?? std.json.Value.Null)
+    let bad = sift_lines([x.clone() for x in lines if list_in(x).len() > 1 && (list_in(x)[0].as_str() ?? "") is "error" | "warn"], 16)
+    let rest = sift_lines([x.clone() for x in lines if list_in(x).len() > 1 && !((list_in(x)[0].as_str() ?? "") is "error" | "warn")], 10)
+    out.push("CONSOLE\n${if is_on(console, "new") { "It is only heard from now on. What the page wrote before isn't known; loading it anew tells." } else if bad.is_empty() && rest.is_empty() { "nothing since it is heard" } else { "${std.text.join(bad, "\n")}${if rest.is_empty() { "" } else { "\n${std.text.join(rest, "\n")}" }}" }}")
+    out.push("ELEMENTS, with their size\n${sift_elements(list_in(page.get("nodes") ?? std.json.Value.Null), words)}")
+    out.push("WHAT IT SAYS, the beginning\n${text_of(page, "text")}")
+    let all = std.text.join(out, "\n\n")
+    all[0..all.floor_char_boundary(std.num.min(all.len(), 16_000))].clone()
+}
+test "what matters stands first, and the same is told once" {
+    let r: fn(str) -> std.json.Value = { s => std.json.Value.parse(s) ?? std.json.Value.Null }
+    let l: Vec<std.json.Value> = [r("{\"u\":\"https://a.example/\",\"m\":\"GET\",\"k\":3,\"s\":200,\"t\":1000,\"g\":1100,\"e\":1200}"), r("{\"u\":\"https://a.example/pic.png\",\"m\":\"GET\",\"k\":7,\"s\":404,\"t\":1000,\"g\":1100,\"e\":1200}"), r("{\"u\":\"https://ads.example/log?a=1\",\"m\":\"\",\"k\":0,\"b\":1,\"t\":2000,\"e\":2000}"), r("{\"u\":\"https://ads.example/log?a=2\",\"m\":\"\",\"k\":0,\"b\":1,\"t\":2100,\"e\":2100}"), r("{\"u\":\"https://a.example/api/answer?id=9\",\"m\":\"POST\",\"k\":5,\"t\":2000}"), r("{\"u\":\"https://a.example/api/save\",\"m\":\"POST\",\"k\":5,\"s\":503,\"t\":2000,\"g\":2100,\"e\":2200}")]
+    let s = sift_requests(l, 32000)
+    assert s.starts_with("6 requests, 1 without trouble.\n- NO ANSWER for 30 s: POST https://a.example/api/answer?id… (data)\n- ANSWERED 503 (trouble at the site): POST") && s.contains("STOPPED by an ad blocker here, 2 times: https://ads.example/log?a…") && s.contains("ANSWERED 404")
+    assert sift_requests([], 5).starts_with("Nothing was recorded")
+    let c = sift_lines([r("[\"error\",\"boom\",1]"), r("[\"error\",\"boom\",2]"), r("[\"warn\",\"careful\",3]"), r("[]"), r("7")], 9)
+    assert c.len() == 2 && c[0] == "- error, 2 times: boom"
+    let e = sift_elements([r("[0,\"body\",\"\",\"\",\"\",\"\",900,700,1]"), r("[1,\"li\",\"\",\"row\",\"\",\"one\",9,9,1]"), r("[1,\"li\",\"\",\"row\",\"\",\"two\",9,9,1]"), r("[1,\"li\",\"\",\"row\",\"\",\"three\",9,9,1]"), r("[1,\"li\",\"\",\"row\",\"\",\"four\",9,9,1]"), r("[1,\"li\",\"\",\"row\",\"\",\"five\",9,9,1]"), r("[1,\"button\",\"send\",\"\",\"\",\"Send\",40,20,0]")], "why is the send button gone")
+    assert e.contains("“one”") && !e.contains("“five”") && e.contains("2 more like these") && e.contains("button#send “Send” 40x20 hidden")
+    for odd in ["", "{", "{\"page\":\"{\",\"console\":\"[\"}", "{\"asked\":[1,null,{}],\"now\":-3}"] { let _ = sift_page(odd, "x") }
+}
+
+const ABOUT_LOOKING: str = "(What you got is not the text of the page, but what the developer tools of the browser show of it, sifted. Say first, in one sentence, what is wrong, as far as this shows it, and how sure that is. Then what the person can do about it, in one to three short steps, the one most likely to help first. Name addresses only by their site and what they seem to be for. Requests stopped by an ad blocker here are mostly for counting and ads, and seldom the reason that something doesn't work: say so, but when nothing else explains it, let them switch off Block Ads for this site in its menu, and load it anew. An answer of 401 or 403 means that the site wants a sign-in or refuses, 429 that it had too many requests from here, 5xx that the trouble is at the site. What isn't recorded you don't know: say that too. If they asked for something certain, such as an element or a line of the console, answer just that.)"
+/// Looks at the page in front as the developer tools do. Only the one who reads gets it, who has no tools.
+fn Tiny.inspect(mut b: Tiny, id: u32, again: bool) needs { Web, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let i = b.job_at(id) ?? return
+    let page = b.page_of(i)
+    let t = b.at(page) ?? { return b.end_job(id, "There is no page in front that I could look at.") }
+    if b.tabs[t].private { return b.end_job(id, "That is a private tab, so I don’t look into it. The developer tools open with ⌥⌘I.") }
+    if !b.tabs[t].url.starts_with("http") { return b.end_job(id, "That is no web page, so there is nothing to look at behind it.") }
+    b.jobs[i].kind = .Read
+    b.jobs[i].session = ""
+    b.jobs[i].heard = ""
+    b.jobs[i].stage = .Reading
+    b.jobs[i].due = std.sys.Clock.now() + 16_000_000_000
+    b.edit(id, if again { "Loading it anew, to hear all of it…" } else { "Looking at its console and network…" })
+    say("{\"do\":\"devlook\",\"id\":$page,\"tag\":\"dev:$id\",\"again\":$again,\"v\":${quoted(b.looker)}}")
+}
+fn Tiny.has_looked(mut b: Tiny, id: u32, v: str) needs { Web, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let i = b.job_at(id) ?? return
+    if b.jobs[i].kind != Kind.Read || b.jobs[i].stage != Stage.Reading { return }
+    if v == "" { return b.end_job(id, "I couldn’t look into that page.") }
+    let t = b.at(b.page_of(i)) ?? { return b.end_job(id, "That tab was closed.") }
+    if b.thread_at(b.jobs[i].thread) is .Some(k) { for n in 0..b.threads[k].log.len() { if b.threads[k].log[n].id == b.jobs[i].note { b.threads[k].log[n].page = true } } }
+    b.jobs[i].pages = [Page { url: plain_url(b.tabs[t].url), title: b.tabs[t].title.clone(), text: sift_page(v, b.jobs[i].words) }]
+    b.jobs[i].whole = true
+    b.edit(id, "")
+    let words = b.about_pages(i, true)
+    b.start_claude(id, "$words\n\n$ABOUT_LOOKING")
+}

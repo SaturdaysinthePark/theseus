@@ -1,23 +1,39 @@
 /// What other browsers kept, read out of their own files: Arc's sidebar, and the bookmarks of Chrome and its kin. Those files are other people's
-/// making and may be broken or enormous, so they are read in a helper that is gone afterwards: `--read-arc` and `--read-marks` take the file at
-/// their standard input and say the places. Nothing of it is ever put on disk.
+/// making and may be broken or enormous, so they are read in a helper that is gone afterwards: `--read-arc`, `--read-marks`, `--read-page` and
+/// `--read-past` take the file at their standard input and say the places. The last two are for what Safari hands out by itself. Nothing of it is ever put on disk.
 namespace tiny
 
 const MOST_PLACES: u64 = 5000
 fn kids_of(v: std.json.Value, key: str) -> Vec<std.json.Value> { list_in(v.get(key) ?? std.json.Value.Null) }
 fn is_web(u: str) -> bool { u.starts_with("http") }
 
-struct Arc { items: Map<str, std.json.Value> = Map.new(), seen: Set<str> = Set.new(), out: Vec<str> = [], space: str = "", fav: bool = false }
-/// One thing of the sidebar and all that lies in it: a tab that was kept, or a folder.
+struct Arc { items: Map<str, std.json.Value> = Map.new(), seen: Set<str> = Set.new(), out: Vec<str> = [], space: str = "", fav: bool = false, box: str = "", path: Vec<str> = [], look: str = "" }
+/// One thing of the sidebar and all that lies in it: a tab that was kept, or a folder. `box` is the folder that a tab lies in, and `path` the names on
+/// the way there, from the outermost: two folders may have one name.
 fn Arc.go(mut a: Arc, id: str, folder: str, deep: u32) {
     if deep > 64 || a.out.len() > MOST_PLACES || !a.seen.insert(id.clone()) { return }
     let x = a.items.get_cloned(id) ?? return
     let own = text_of(x, "title")
     let tab = (x.get("data") ?? std.json.Value.Null).get("tab") ?? std.json.Value.Null
     let url = text_of(tab, "savedURL")
-    if is_web(url) { a.out.push("{\"url\":${quoted(url)},\"title\":${quoted(if own != "" { own.clone() } else { text_of(tab, "savedTitle") })},\"folder\":${quoted(if folder != "" { folder.clone() } else { a.space.clone() })},\"space\":${quoted(a.space)},\"own\":${quoted(own)},\"fav\":${a.fav}}") }
+    if is_web(url) { a.out.push("{\"url\":${quoted(url)},\"title\":${quoted(if own != "" { own.clone() } else { text_of(tab, "savedTitle") })},\"folder\":${quoted(if folder != "" { folder.clone() } else { a.space.clone() })},\"space\":${quoted(a.space)},\"own\":${quoted(own)},\"box\":${quoted(a.box)},\"path\":[${std.text.join([quoted(p) for p in a.path], ",")}],\"fav\":${a.fav}${a.look}}") }
+    // Two pages side by side are no folder, and neither is what holds a whole space.
+    let data = x.get("data") ?? std.json.Value.Null
+    let box = deep > 0 && tab.get_view("savedURL").is_none() && data.get_view("splitView").is_none() && (own != "" || data.get_view("list").is_some())
+    let was = (a.box.clone(), a.path.clone())
+    if box { a.box = id.clone(); a.path.push(if own != "" { own.clone() } else { "Folder" }) }
     let name = if own != "" { own } else { folder.clone() }
     for k in strings_of(x, "childrenIds") { a.go(k, name, deep + 1) }
+    a.box = was.0
+    a.path = was.1
+}
+/// The emoji and the colour of a space, where there are any.
+fn arc_look(v: std.json.Value) -> str {
+    let sign = text_of(v.get("iconType") ?? std.json.Value.Null, "emoji_v2")
+    let c = ((v.get("windowTheme") ?? std.json.Value.Null).get("primaryColorPalette") ?? std.json.Value.Null).get("midTone") ?? std.json.Value.Null
+    let part: fn(std.json.Value, str) -> str = { c, k => let n = (std.num.max(0.0, std.num.min(1.0, float_of(c, k))) * 255.0).to_u64(); let hex = "0123456789abcdef"; let (h, l) = (n / 16, n % 16); "${hex[h..h + 1]}${hex[l..l + 1]}" }
+    let tint = if c.get_view("red").is_some() && c.get_view("green").is_some() && c.get_view("blue").is_some() { "#${part(c, "red")}${part(c, "green")}${part(c, "blue")}" } else { "" }
+    "${if sign == "" { "" } else { ",\"sign\":${quoted(sign)}" }}${if tint == "" { "" } else { ",\"tint\":\"$tint\"" }}"
 }
 /// Favorites first, then what is pinned in each space, under the name of the space.
 fn arc_places(text: str) -> str {
@@ -32,6 +48,7 @@ fn arc_places(text: str) -> str {
     for s in kids_of(boxes[at], "spaces") {
         let l = if s.get_view("newContainerIDs").is_some() { kids_of(s, "newContainerIDs") } else { kids_of(s, "containerIDs") }
         a.space = text_of(s, "title")
+        a.look = arc_look(s.get("customInfo") ?? std.json.Value.Null)
         for i in 1..l.len() { if (l[i - 1].as_str() ?? "") == "pinned" || l[i - 1].get_view("pinned").is_some() { if l[i].as_str() is .Some(id) { let start = id.clone(); a.go(start, "", 0) } } }
     }
     "[${std.text.join(a.out, ",")}]"
@@ -50,22 +67,92 @@ fn marks_of(text: str) -> str {
     let roots = (std.json.Value.parse(text) ?? return "[]").get("roots") ?? return "[]"
     let out: Vec<str> = []
     for r in ["bookmark_bar", "other", "synced"] { marks_in(kids_of(roots.get(r) ?? std.json.Value.Null, "children"), "", mut out, 0) }
+    // Opera has more places, each with a name of its own: what is on its start page, and what isn't in the bar. Its bin stays there.
+    if (roots.get("custom_root") ?? std.json.Value.Null) is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != "trash" { marks_in(kids_of(values[i], "children"), if keys[i] == "speedDial" { "Speed Dial" } else { "" }, mut out, 0) } } }
     "[${std.text.join(out, ",")}]"
+}
+/// The words between two tags, as they were before somebody put them into a page.
+fn as_words(s: str) -> str { s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&apos;", "'").replace("&amp;", "&").trim().clone() }
+/// Bookmarks as a page, which every browser can write: `<H3>` names a folder, the `<DL>` after it holds what is in it, and each `<A>` is one.
+fn page_places(text: str) -> str {
+    // Byte for byte, as other ways can change how long it is, and both are read at the same places.
+    let small: Vec<u8> = [std.text.ascii_lower(b) for b in std.bytes.of_str(text)]
+    let low = std.bytes.to_str(small) ?? return "[]"
+    let out: Vec<str> = []
+    let path: Vec<str> = []
+    let next = ""
+    let at: u64 = 0
+    while out.len() < MOST_PLACES {
+        let open = low.find_from("<", at) ?? break
+        let end = low.find_from(">", open) ?? break
+        at = end + 1
+        let tag = low[open + 1..end]
+        if tag.starts_with("/dl") { let _ = path.pop() ?? "" }
+        else if tag == "dl" || tag.starts_with("dl ") { if path.len() > 200 { break }; path.push(next.clone()); next = "" }
+        else if tag == "h3" || tag.starts_with("h3 ") { let stop = low.find_from("</h3", at) ?? break; next = as_words(text[at..stop]); at = stop }
+        else if tag.starts_with("a ") {
+            let stop = low.find_from("</a", at) ?? break
+            let href = low.find_from("href=\"", open) ?? continue
+            if href < end { let from = href + 6; let till = low.find_from("\"", from) ?? break; let url = as_words(text[from..till]); if is_web(url) && till < stop { out.push("{\"url\":${quoted(url)},\"title\":${quoted(as_words(text[at..stop]))},\"folder\":${quoted(if path.is_empty() { "" } else { path[path.len() - 1].clone() })}}") } }
+            at = stop
+        }
+    }
+    "[${std.text.join(out, ",")}]"
+}
+/// The history that Safari hands out: the newest pages. Left out is what only led on to another page, and what never came.
+fn past_places(text: str) -> str {
+    let top = std.json.Value.parse(text) ?? return "[]"
+    if text_of(top.get("metadata") ?? std.json.Value.Null, "data_type") != "history" { return "[]" }
+    let all: Vec<(u64, str)> = []
+    for v in kids_of(top, "history") {
+        let (url, t) = (text_of(v, "url"), (v.get("time_usec") ?? std.json.Value.Null).as_f64() ?? 0.0)
+        if !is_web(url) || !(t > 0.0 && t < 100000000000000000.0) || text_of(v, "destination_url") != "" || is_on(v, "latest_visit_was_load_failure") { continue }
+        let ms = (t / 1000.0).to_u64()
+        all.push((ms, "{\"url\":${quoted(url)},\"title\":${quoted(text_of(v, "title"))},\"at\":$ms}"))
+    }
+    all.sort_by({ x, y => y.0.cmp(x.0) })
+    all.truncate(3000)
+    "[${std.text.join([p.1.clone() for p in all], ",")}]"
 }
 fn say_places(kind: str) -> u8 needs { std.sys.Stdio } {
     let all = std.bytes.Bytes.new()
     while (std.sys.Stdio.read_in(mut all) ?? 0) > 0 { if all.len() > 200_000_000 { return 1 } }
     let text = all.to_str() ?? return 1
-    let _ = try std.sys.Stdio.write_out(std.bytes.of_str(if kind == "--read-arc" { arc_places(text) } else { marks_of(text) }))
+    let _ = try std.sys.Stdio.write_out(std.bytes.of_str(match kind { "--read-arc" => arc_places(text), "--read-page" => page_places(text), "--read-past" => past_places(text), _ => marks_of(text) }))
     0
 }
 
 test "the sidebar of Arc" {
     let one = "{\"sidebar\":{\"containers\":[{\"global\":{}},{\"spaces\":[\"s\",{\"id\":\"s\",\"title\":\"Work\",\"newContainerIDs\":[{\"pinned\":{}},\"P\",{\"unpinned\":{}},\"U\"]}],\"topAppsContainerIDs\":[{\"default\":true},\"T\"],\"items\":[\"T\",{\"id\":\"T\",\"childrenIds\":[\"a\"]},{\"id\":\"P\",\"childrenIds\":[\"f\",\"P\"]},{\"id\":\"f\",\"title\":\"Folder\",\"childrenIds\":[\"b\"]},{\"id\":\"a\",\"data\":{\"tab\":{\"savedURL\":\"https://a.example/\",\"savedTitle\":\"A\"}}},{\"id\":\"b\",\"title\":\"Mine\",\"data\":{\"tab\":{\"savedURL\":\"https://b.example/\",\"savedTitle\":\"B\"}}},{\"id\":\"U\",\"data\":{\"tab\":{\"savedURL\":\"https://no.example/\"}}}]}]}}"
-    assert arc_places(one) == "[{\"url\":\"https://a.example/\",\"title\":\"A\",\"folder\":\"\",\"space\":\"\",\"own\":\"\",\"fav\":true},{\"url\":\"https://b.example/\",\"title\":\"Mine\",\"folder\":\"Folder\",\"space\":\"Work\",\"own\":\"Mine\",\"fav\":false}]"
+    assert arc_places(one) == "[{\"url\":\"https://a.example/\",\"title\":\"A\",\"folder\":\"\",\"space\":\"\",\"own\":\"\",\"box\":\"\",\"path\":[],\"fav\":true},{\"url\":\"https://b.example/\",\"title\":\"Mine\",\"folder\":\"Folder\",\"space\":\"Work\",\"own\":\"Mine\",\"box\":\"f\",\"path\":[\"Folder\"],\"fav\":false}]"
     for no in ["", "{", "[]", "{\"sidebar\":\"x\"}", "{\"sidebar\":{\"containers\":{\"spaces\":1}}}", "{\"sidebar\":{\"containers\":[{\"spaces\":\"x\",\"items\":7}]}}"] { assert arc_places(no) == "[]" }
+}
+test "the look of a space of Arc" {
+    assert arc_look(std.json.Value.parse("{\"iconType\":{\"emoji_v2\":\"🚀\"},\"windowTheme\":{\"primaryColorPalette\":{\"midTone\":{\"red\":1,\"green\":0.5,\"blue\":-3,\"alpha\":1}}}}") ?? std.json.Value.Null) == ",\"sign\":\"🚀\",\"tint\":\"#ff7f00\""
+    assert arc_look(std.json.Value.Null) == "" && arc_look(std.json.Value.parse("{\"iconType\":{\"icon\":\"star\"},\"windowTheme\":7}") ?? std.json.Value.Null) == ""
+}
+test "folders in folders of Arc" {
+    let tab: fn(str) -> str = { id => "{\"id\":\"$id\",\"data\":{\"tab\":{\"savedURL\":\"https://$id.example/\"}}}" }
+    let got = arc_places("{\"sidebar\":{\"containers\":[{\"spaces\":[{\"title\":\"W\",\"containerIDs\":[\"pinned\",\"P\"]}],\"items\":[{\"id\":\"P\",\"childrenIds\":[\"f\",\"s\",\"n\"]},{\"id\":\"f\",\"title\":\"One\",\"childrenIds\":[\"g\",\"b\"]},{\"id\":\"g\",\"title\":\"Two\",\"childrenIds\":[\"a\"]},{\"id\":\"s\",\"title\":\"Both\",\"data\":{\"splitView\":{}},\"childrenIds\":[\"c\"]},{\"id\":\"n\",\"data\":{\"list\":{}},\"childrenIds\":[\"d\"]},${tab("a")},${tab("b")},${tab("c")},${tab("d")}]}]}}")
+    let all = [ "${text_of(p, "box")}:${std.text.join(strings_of(p, "path"), "/")}" for p in list_in(std.json.Value.parse(got) ?? std.json.Value.Null)]
+    assert all == ["g:One/Two", "f:One", ":", "n:Folder"]
 }
 test "bookmarks in folders" {
     assert marks_of("{\"roots\":{\"bookmark_bar\":{\"children\":[{\"type\":\"url\",\"name\":\"M\",\"url\":\"https://m.example/\"},7,{\"type\":\"folder\",\"name\":\"Deep\",\"children\":[{\"type\":\"url\",\"name\":\"I\",\"url\":\"https://i.example/\"},{\"type\":\"url\",\"url\":\"javascript:x\"}]}]},\"other\":3}}") == "[{\"url\":\"https://m.example/\",\"title\":\"M\",\"folder\":\"\"},{\"url\":\"https://i.example/\",\"title\":\"I\",\"folder\":\"Deep\"}]"
     assert marks_of("{\"roots\":[]}") == "[]"
+    let opera = marks_of("{\"roots\":{\"bookmark_bar\":{\"children\":[{\"type\":\"url\",\"name\":\"B\",\"url\":\"https://b.example/\"}]},\"custom_root\":{\"speedDial\":{\"children\":[{\"type\":\"url\",\"name\":\"S\",\"url\":\"https://s.example/\"}]},\"trash\":{\"children\":[{\"type\":\"url\",\"name\":\"T\",\"url\":\"https://t.example/\"}]},\"userRoot\":{\"children\":[{\"type\":\"url\",\"name\":\"U\",\"url\":\"https://u.example/\"}]},\"pinboard\":7}}}")
+    let all = ["${text_of(p, "title")}:${text_of(p, "folder")}" for p in list_in(std.json.Value.parse(opera) ?? std.json.Value.Null)]
+    assert all.len() == 3 && all.contains("B:") && all.contains("S:Speed Dial") && all.contains("U:")
+    assert marks_of("{\"roots\":{\"custom_root\":[1]}}") == "[]"
+}
+test "bookmarks as a page" {
+    let got = page_places("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<HTML><Title>Bookmarks</Title><H1>Bookmarks</H1><DT><H3 FOLDED>Favourites</H3><DL><p><DT><A HREF=\"https://a.example/?x=1&amp;y=2\">A &amp; &lt;B&gt; İİü</A><DT><H3 FOLDED>Deep</H3><DL><p><DT><A HREF=\"https://b.example/\">B</A></DL><p><DT><A HREF=\"https://c.example/\">C</A><DT><A HREF=\"javascript:x\">no</A></DL><p><DT><A HREF=\"https://d.example/\">D</A><DT><H3 id=\"com.apple.ReadingList\">Reading List</H3><DL><p><DT><A HREF=\"https://e.example/\">E</A></DL><p></HTML>")
+    let all = ["${text_of(p, "url")} ${text_of(p, "title")}:${text_of(p, "folder")}" for p in list_in(std.json.Value.parse(got) ?? std.json.Value.Null)]
+    assert all == ["https://a.example/?x=1&y=2 A & <B> İİü:Favourites", "https://b.example/ B:Deep", "https://c.example/ C:Favourites", "https://d.example/ D:", "https://e.example/ E:Reading List"]
+    for no in ["", "<", "<a href=\"https://x", "<a href=\"https://x.example\">", "<h3>x", "</dl></dl>", "<a >x</a>", "ü<a ü>"] { assert page_places(no) == "[]" }
+}
+test "the history of Safari" {
+    let got = past_places("{\"metadata\":{\"data_type\":\"history\"},\"history\":[{\"url\":\"https://old.example/\",\"time_usec\":1722367302951213,\"title\":\"Old\"},{\"url\":\"https://on.example/\",\"time_usec\":1722367302951310,\"destination_url\":\"https://new.example/\"},{\"url\":\"https://new.example/\",\"time_usec\":1767000000000000},{\"url\":\"https://lost.example/\",\"time_usec\":1767000000000000,\"latest_visit_was_load_failure\":true},{\"url\":\"file:///x\",\"time_usec\":1767000000000000},{\"url\":\"https://never.example/\"},7]}")
+    assert got == "[{\"url\":\"https://new.example/\",\"title\":\"\",\"at\":1767000000000},{\"url\":\"https://old.example/\",\"title\":\"Old\",\"at\":1722367302951}]"
+    for no in ["", "[]", "{\"metadata\":{\"data_type\":\"payment_cards\"},\"history\":[{\"url\":\"https://a.example/\",\"time_usec\":1}]}", "{\"metadata\":{\"data_type\":\"history\"},\"history\":7}"] { assert past_places(no) == "[]" }
 }

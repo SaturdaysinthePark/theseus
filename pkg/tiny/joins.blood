@@ -1,0 +1,177 @@
+/// What is said while something is being built. When it is about that, it joins the work: the one who builds is stopped between two files and goes on
+/// in the same session, with the new words. What it wrote so far stays. When it is about something else, it waits its turn, as ever.
+/// Which of the two shows at the message, and one click makes it the other.
+namespace tiny
+
+/// Somebody is asked whether a message is about what is being built. `note` is the message.
+struct Sorting { note: u32, thread: u32, job: u32, out: str, pid: u32, due: u64 }
+
+/// Words that say nothing about what is meant.
+const PLAIN_WORDS: str = " make made makes making build builds add adds added create show shows shown that this these those there their with from into onto when where which what have has should would could please want wants also instead just like more less very really little browser theseus page pages site sites website websites sidebar panel widget feature button buttons window corner bottom left right middle far near small large bigger smaller color colour colors colours light dark open close every each other another something anything thing things able need needs using them then than your mine little "
+fn telling_words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let one = ""
+    for c in "${std.text.lower(s)} ".chars() {
+        if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c > 127 { one.push_char(c); continue }
+        if one.len() > 3 && !PLAIN_WORDS.contains(" $one ") && !out.contains(one) { out.push(one.clone()) }
+        one = ""
+    }
+    out
+}
+/// Whether two words are the same but for their end: listing and listings.
+fn alike(a: str, b: str) -> bool { a == b || a.len() > 4 && b.starts_with(a) && b.len() - a.len() < 3 || b.len() > 4 && a.starts_with(b) && a.len() - b.len() < 3 }
+/// Whether words are about the thing that is being built: "yes", "no", or empty when that can't be told by the words alone.
+fn is_about(words: str, name: str, asked: str) -> str {
+    let w = " ${std.text.lower(words).replace(",", " ").replace(".", " ").replace("!", " ").replace("?", " ? ").trim()} "
+    let known = telling_words("$name $asked")
+    let shares = telling_words(words).any({ x => known.any({ y => alike(x, y) }) })
+    for s in [" open ", " go to ", " close ", " search ", " summarize ", " summarise ", " explain ", " translate "] { if w.starts_with(s) { return if shares { "" } else { "no" } } }
+    if shares { return "yes" }
+    if w.ends_with("? ") { return "no" }
+    for s in [" make it ", " put it ", " move it ", " give it ", " let it ", " change it ", " turn it ", " keep it ", " and it ", " it should ", " it needs ", " it must ", " not it "] { if w.contains(s) { return "yes" } }
+    ""
+}
+test "what is said meanwhile is about the thing or not" {
+    let (n, a) = ("Sidebar calculator", "add a calculator to the far left panel")
+    assert is_about("make the calculator matrix the movie themed", n, a) == "yes" && is_about("bigger calculators please", n, a) == "yes" && is_about("make it green", n, a) == "yes"
+    assert is_about("what does this article say?", n, a) == "no" && is_about("open youtube", n, a) == "no" && is_about("does the calculator know percent?", n, a) == "yes"
+    assert is_about("add a weather widget to the left panel", n, a) == "" && is_about("actually, something else", n, a) == "" && is_about("", n, a) == ""
+    assert is_about("open youtube", "No Shorts", "hide the shorts on youtube") == "" && is_about("hide the shelf on youtube too", "No Shorts", "hide the shorts on youtube") == "yes"
+}
+
+fn Tiny.meanwhile(b: Tiny) -> str { b.settings.more.get_cloned("meanwhile") ?? "" }
+/// A build that can still take something in. One that asks for its yes hears everything as a change of that already, and one that is on is done.
+fn Tiny.takes_more(b: Tiny, i: u64) -> bool { b.jobs[i].kind == Kind.Build && !b.jobs[i].live && b.jobs[i].stage is .Reading | .Writing | .Testing }
+
+fn Tiny.hear_joins(mut b: Tiny) needs { Web, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    b.hear_sorted()
+    for id in [j.id for j in b.jobs if j.kind == Kind.Build] {
+        if b.job_at(id) is .Some(n) { b.turn_to(b.jobs[n].desk) }
+        let i = b.job_at(id) ?? continue
+        if b.takes_more(i) {
+            let k = b.thread_at(b.jobs[i].thread) ?? continue
+            let pressed = b.threads[k].log.find_index({ n => n.wait && n.steer && n.kind == "me" })
+            if pressed is .Some(p) { let m = b.threads[k].log[p].id; b.threads[k].log[p].apart = false; b.join(id, m); b.take_wishes(id); continue }
+            for n in 0..b.threads[k].log.len() {
+                let m = b.threads[k].log[n].clone()
+                if !m.wait || m.kind != "me" || m.id <= b.jobs[i].message { continue }
+                // In their order: what comes after one that waits may be about that one.
+                if m.apart || m.point != "" || m.mode.starts_with("ask") || b.meanwhile() == "wait" { break }
+                if b.meanwhile() == "add" || m.about == "yes" { b.join(id, m.id); break }
+                if m.about != "" { break }
+                let said = is_about(m.words(), b.jobs[i].draft.name, b.jobs[i].words)
+                b.threads[k].log[n].about = if said == "" { "asked" } else { said }
+                if b.threads[k].log[n].about == "asked" { b.sort_out(id, m.id, m.words()) }
+                break
+            }
+        }
+        b.take_wishes(id)
+    }
+    b.turn_to(b.desk_front)
+}
+/// Asks a model that has no tools, as the words alone don't tell. Without an answer in time it waits, which spoils nothing.
+fn Tiny.sort_out(mut b: Tiny, job: u32, note: u32, words: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let i = b.job_at(job) ?? return
+    if b.claude == "" || b.settings.shut(.Read) || b.settings.pick(.Read).base != "" || b.sorting.len() > 2 { return }
+    let out = "${b.data}/work/sort-$note.jsonl"
+    let _ = try std.sys.write_text(out, "")
+    let ask = "JOIN OR WAIT\nA feature for the browser is being built right now, called “${b.jobs[i].draft.name}”. The person asked for it with: “${b.jobs[i].words}”.\nWhile it is built they say: “$words”.\nIs that about this feature, so that whoever builds it should take it in now? Or is it another matter, that comes afterwards? Answer with one word: JOIN or WAIT."
+    let pid = b.launch(.Read, b.settings.pick(.Read).claude(1), ask, out, "${b.data}/work", "", [], "low")
+    if pid != 0 { b.sorting.push(Sorting { note, thread: b.jobs[i].thread, job, out, pid, due: std.sys.Clock.now() + 25_000_000_000 }) }
+}
+fn Tiny.hear_sorted(mut b: Tiny) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let done: Vec<u32> = []
+    for s in b.sorting {
+        let said = ""
+        for l in (std.sys.Fs.read_text(s.out) ?? "").split("\n") { if l.contains("\"type\":\"result\"") { said = text_of(std.json.Value.parse(l) ?? std.json.Value.Null, "result"); if said == "" { said = "WAIT" } } }
+        if said == "" && std.sys.Clock.now() < s.due && b.job_at(s.job).is_some() { continue }
+        if said == "" { stop_program(s.pid) }
+        done.push(s.note)
+        for end in ["", ".in", ".errors"] { let _ = try std.sys.Fs.remove("${s.out}$end") }
+        if b.thread_at(s.thread) is .Some(k) && b.threads[k].log.find_index({ n => n.id == s.note }) is .Some(n) { b.threads[k].log[n].about = if said.trim().starts_with("JOIN") { "yes" } else { "no" } }
+    }
+    if !done.is_empty() { b.sorting.retain({ s => !done.contains(s.note) }) }
+}
+/// The message becomes part of the work. Its card goes on below, as that is the order it happened in.
+fn Tiny.join(mut b: Tiny, job: u32, note: u32) {
+    let i = b.job_at(job) ?? return
+    let k = b.thread_at(b.jobs[i].thread) ?? return
+    let n = b.threads[k].log.find_index({ x => x.id == note }) ?? return
+    b.threads[k].log[n].wait = false
+    b.threads[k].log[n].steer = false
+    b.threads[k].log[n].joined = if b.jobs[i].draft.name == "" { "what is being built" } else { b.jobs[i].draft.name.clone() }
+    let words = b.threads[k].log[n].words()
+    // The message keeps its pictures, in case it is taken out again.
+    for p in b.threads[k].log[n].big.clone() { b.jobs[i].pics.push(p.clone()); b.jobs[i].new_pics.push(p.clone()) }
+    b.jobs[i].message = std.num.max(b.jobs[i].message, note)
+    b.jobs[i].brief = "${b.jobs[i].brief}\nWhile it was being built they said: $words"
+    b.jobs[i].wishes.push("While you were at it, the person said: $words\nThat is their wish now, on top of the brief. Take it in: change what is there already and keep what still fits, also the name and the note when they no longer do. Then finish all files.")
+    let card = b.threads[k].log.find_index({ x => x.id == b.jobs[i].note }) ?? return
+    if card < n { let c = b.threads[k].log[card].clone(); let _ = try b.threads[k].log.remove(card); let _ = try b.threads[k].log.insert(n, c) }
+}
+/// It was taken in, and shall come afterwards after all.
+fn Tiny.part(mut b: Tiny, note: u32) {
+    let k = b.thread_at(b.thread) ?? return
+    let n = b.threads[k].log.find_index({ x => x.id == note && x.joined != "" && !x.wait }) ?? return
+    let i = b.jobs.find_index({ j => j.thread == b.thread && j.kind == Kind.Build }) ?? return
+    if !b.takes_more(i) { return }
+    let m = b.threads[k].log[n].clone()
+    m.joined = ""
+    m.wait = true
+    m.apart = true
+    let words = m.words()
+    let shown = m.big.clone()
+    b.jobs[i].pics.retain({ p => !shown.contains(p) })
+    b.jobs[i].new_pics.retain({ p => !shown.contains(p) })
+    let _ = try b.threads[k].log.remove(n)
+    b.threads[k].log.push(m)
+    b.jobs[i].brief = b.jobs[i].brief.replace("\nWhile it was being built they said: $words", "")
+    b.jobs[i].wishes.push("The person takes this back out: $words\nLeave it out of this feature, it is built afterwards as a thing of its own. All else stays as it was wished.")
+}
+/// Hands the new words to the one who builds, at a moment when nothing gets lost: soon after its start, or when a file was just written.
+fn Tiny.take_wishes(mut b: Tiny, id: u32) needs { Web, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let i = b.job_at(id) ?? return
+    if b.jobs[i].wishes.is_empty() { return }
+    // Nothing was begun yet, and the brief has it.
+    if b.jobs[i].stage == Stage.Reading { b.jobs[i].wishes = []; return }
+    if !b.takes_more(i) { return }
+    let why = std.text.join(b.jobs[i].wishes, "\n\n")
+    // While it only says its last words, all files are there, and it can be stopped at once.
+    if b.jobs[i].stage == Stage.Writing && !b.jobs[i].tail {
+        let begun = b.jobs[i].due - std.num.min(b.jobs[i].due, 300_000_000_000)
+        if !b.jobs[i].landed && std.sys.Clock.now() > begun + 25_000_000_000 { return }
+    }
+    b.go_on_with(id, why)
+}
+fn Tiny.go_on_with(mut b: Tiny, id: u32, now: str) needs { Web, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let i = b.job_at(id) ?? return
+    let why = if b.jobs[i].untold == "" { now.clone() } else { "${b.jobs[i].untold}\n\n$now" }
+    b.jobs[i].untold = why.clone()
+    b.jobs[i].wishes = []
+    b.jobs[i].tries = 0
+    b.jobs[i].redone = true
+    b.close_tries(id)
+    b.edit(id, "Taking in what you said")
+    if b.jobs[i].online {
+        b.jobs[i].untold = ""
+        say("{\"do\":\"modelstop\",\"tag\":\"job:$id\"}")
+        // What it was asked and hasn't answered goes along once more.
+        let words = why.clone()
+        if b.jobs[i].talk.len() > 0 && b.jobs[i].talk[b.jobs[i].talk.len() - 1].0 == "user" { let last = b.jobs[i].talk.pop() ?? ("", ""); words = "${last.1}\n\n$why" }
+        return b.start_claude(id, words)
+    }
+    if b.jobs[i].session == "" { return b.anew(id) }
+    b.jobs[i].cut = true
+    b.start_claude(id, why)
+}
+/// From the beginning, with the brief as it is by now, when there is no session to go on with.
+fn Tiny.anew(mut b: Tiny, id: u32) needs { Web, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let i = b.job_at(id) ?? return
+    stop_program(b.jobs[i].pid)
+    b.jobs[i].pid = 0
+    b.jobs[i].session = ""
+    b.jobs[i].cut = false
+    b.jobs[i].redone = true
+    b.jobs[i].stage = .Reading
+    b.look_at_parts(id)
+}

@@ -2,7 +2,7 @@
 /// what their own change.json names. Neither the interface nor another feature is ever between them.
 namespace tiny
 
-const ROOMS: [str; 9] = ["over", "tab", "sidebar", "beside", "home", "window", "corner", "desktop", "menubar"]
+const ROOMS: [str; 10] = ["over", "float", "tab", "sidebar", "beside", "home", "window", "corner", "desktop", "menubar"]
 /// Where a small app stands is the person's to say: as a tab, in the panel beside the page, or in a window of its own. change.json only
 /// says where it starts. It is one and the same page wherever it is, so what runs in it goes on when it moves. "-" after it means closed.
 struct Dock { app: u32, at: str }
@@ -24,27 +24,37 @@ fn Tiny.dock(mut b: Tiny, id: u32, at: str) needs { std.sys.Fs, std.sys.Env } {
     b.settings.more.insert("docks", std.text.join([("${d.app}=${d.at}") for d in all], ","))
     b.keep_settings()
 }
-fn moves(room: str) -> bool { room is "tab" | "sidebar" | "beside" | "home" | "window" | "corner" }
-fn Tiny.stands(b: Tiny, c: Change) -> str { let at = b.docked(c.id).replace("-", ""); if at == "" || !moves(c.room) { c.room.clone() } else { at } }
+/// A place that a feature made, such as a bar on top: "own:" and its name in small plain letters. The same name is the same place, whoever makes it.
+fn is_own(p: str) -> bool { if !p.starts_with("own:") || p.len() < 5 || p.len() > 40 { return false }; for c in p[4..p.len()].chars() { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') { return false } }; true }
+fn moves(room: str) -> bool { is_own(room) || room is "float" | "tab" | "sidebar" | "beside" | "home" | "window" | "corner" }
+/// At which corner of the page a card floats: where the person put it, or where it starts. Written behind its place, as in "float.bl".
+fn corner_of(s: str) -> str { let p = s.split("."); if p.len() == 2 && p[1] is "tl" | "tr" | "bl" | "br" { p[1].clone() } else { "" } }
+fn corner_in(words: str) -> str { let w = std.text.lower(words); "${if w.contains("top") { "t" } else { "b" }}${if w.contains("left") { "l" } else { "r" }}" }
+fn Tiny.floats_at(b: Tiny, c: Change) -> str { let at = corner_of(b.docked(c.id).replace("-", "")); if at != "" { at } else { corner_in(c.room_corner) } }
+test "a corner of the page in few words" { assert corner_of("float.bl") == "bl" && corner_of("float") == "" && corner_of("float.zz") == "" && corner_in("bottom left") == "bl" && corner_in("") == "br" && corner_in("Top right") == "tr" }
+/// Where it belongs: where the person put it, or where it starts.
+fn Tiny.belongs(b: Tiny, c: Change) -> str { let at = b.docked(c.id).replace("-", "").split(".")[0].clone(); if at == "" || !moves(c.room) { c.room.clone() } else { at } }
+/// Where it stands now. When its place isn't there, as somebody built it away, it stands in for the time being where the interface says.
+fn Tiny.stands(b: Tiny, c: Change) -> str { let at = b.belongs(c); if moves(c.room) && b.swaps.find_index({ s => s.0 == at }) is .Some(i) { b.swaps[i].1.clone() } else { at } }
 fn Tiny.app_tab(b: Tiny, id: u32) -> Option<u64> { b.tabs.find_index({ t => app_in(t.url) == id }) }
 fn Tiny.app_in_front(b: Tiny) -> bool { if b.at(b.active) is .Some(i) { app_in(b.tabs[i].url) != 0 } else { false } }
 /// Its tab, made when there is none.
 /// Opens the settings, or turns to them, at one of their pages.
 fn Tiny.open_settings(mut b: Tiny, part: str) needs { Web } {
     let url = "theseus://settings${if part == "" || part.len() > 40 || part.contains("\"") || part.contains("/") { "" } else { "/$part" }}"
-    if b.app_tab(SETTINGS_TAB) is .Some(i) { if part != "" { b.tabs[i].url = url }; let t = b.tabs[i].id; if t != b.active { b.show_tab(t) }; return }
+    if b.app_tab(SETTINGS_TAB) is .Some(i) { if part != "" { b.tabs[i].url = url }; b.tabs[i].space = b.space; let t = b.tabs[i].id; if t != b.active { b.show_tab(t) }; return }
     let t = b.next
     b.next += 1
-    b.tabs.push(Tab { id: t, key: "settings", url, title: "Settings", loading: false })
+    b.tabs.push(Tab { id: t, key: "settings", url, title: "Settings", loading: false, space: b.space })
     b.show_tab(t)
 }
 fn Tiny.open_app(mut b: Tiny, id: u32) needs { Web } {
     if id == SETTINGS_TAB { return b.open_settings("") }
     let c = b.room_at(id) ?? return
-    if b.app_tab(id) is .Some(i) { let t = b.tabs[i].id; b.show_tab(t); return }
+    if b.app_tab(id) is .Some(i) { b.tabs[i].space = b.space; let t = b.tabs[i].id; b.show_tab(t); return }
     let t = b.next
     b.next += 1
-    b.tabs.push(Tab { id: t, key: "app$id", url: "theseus://app/$id", title: b.changes[c].name.clone(), loading: false })
+    b.tabs.push(Tab { id: t, key: "app$id", url: "theseus://app/$id", title: b.changes[c].name.clone(), loading: false, space: b.space })
     b.show_tab(t)
 }
 /// Its tab goes, but what runs in it goes on.
@@ -53,24 +63,56 @@ fn Tiny.untab(mut b: Tiny, id: u32) needs { Web } {
     let t = b.tabs[i].id
     let _ = try b.tabs.remove(i)
     b.recent.retain({ r => r != t })
-    if b.active == t { b.show_tab(if b.tabs.is_empty() { 0 } else if !b.recent.is_empty() && b.at(b.recent[0]).is_some() { b.recent[0] } else { b.tabs[std.num.min(i, b.tabs.len() - 1)].id }) }
+    if b.active == t { b.show_tab(b.after_it(i)) }
 }
 /// It gets the keyboard once it stands there: only when the person asked for it, never when something was just built while they write.
 fn room_keys(id: u32) needs { Web } { say("{\"do\":\"roomkeys\",\"key\":\"$id:pane\"}") }
 fn Tiny.room_to(mut b: Tiny, id: u32, to: str) needs { Web, std.sys.Fs, std.sys.Env } {
     let i = b.room_at(id) ?? return
-    if !moves(b.changes[i].room) || !(to is "tab" | "beside" | "window") { return }
+    let place = to.split(".")[0].clone()
+    if !moves(b.changes[i].room) || !(place is "tab" | "beside" | "window" | "corner" | "sidebar" | "float" || is_own(place) && b.spots.any({ s => s.0 == place })) { return }
     let c = b.changes[i].clone()
     let was = b.stands(c)
-    if was is "window" | "corner" && to != "window" { say("{\"do\":\"popout\",\"key\":\"$id:pane\",\"name\":\"\",${c.reach(b.data)},\"d\":{\"only\":\"release\"}}") }
+    b.dock(id, if place == "float" && corner_of(to) == "" { "float.${b.floats_at(c)}" } else { to })
+    b.stands_anew(id, was, true)
+}
+/// It stood somewhere, and stands somewhere else from now on. What runs in it goes on.
+fn Tiny.stands_anew(mut b: Tiny, id: u32, was: str, asked: bool) needs { Web, std.sys.Fs, std.sys.Env } {
+    let i = b.room_at(id) ?? return
+    let c = b.changes[i].clone()
+    let to = b.stands(c)
+    // A window with a frame, one without, and a card in the page are made differently, so it moves from one into the other.
+    if was is "window" | "corner" | "float" && to != was { say("{\"do\":\"popout\",\"key\":\"$id:pane\",\"name\":\"\",${c.reach(b.data)},\"d\":{\"only\":\"release\"}}") }
     if was == "tab" && to != "tab" { b.untab(id) }
     if was == "beside" && to != "beside" { face_js("__showRoom($id,false)") }
-    b.dock(id, to)
-    b.show_room(id, true)
-    room_keys(id)
+    // One that was put away stays so, wherever it stands.
+    if !asked && b.docked(id).ends_with("-") { return }
+    b.show_room(id, asked || to == "beside")
+    if asked && to != "sidebar" && !is_own(to) { room_keys(id) }
 }
+/// The interface says which places there are of the person's own, and which are gone, with what stands in for them. Widgets move accordingly, and go
+/// back by themselves when their place is there again.
+fn Tiny.places_told(mut b: Tiny, v: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env } {
+    let was = [(c.id, b.stands(c.clone())) for c in b.changes if !c.off && c.room != "" && moves(c.room)]
+    b.spots = []
+    for p in list_in(v.get("own") ?? std.json.Value.Null) { let (k, n) = (text_of(p, "key"), text_of(p, "name")); if is_own(k) && b.spots.len() < 24 { b.spots.push((k, n[0..n.floor_char_boundary(std.num.min(n.len(), 40))].clone())) } }
+    b.swaps = []
+    for p in list_in(v.get("gone") ?? std.json.Value.Null) { let (k, to) = (text_of(p, "key"), text_of(p, "to")); if (k is "beside" | "sidebar" || is_own(k)) && (to == "float" || is_own(to)) && b.swaps.len() < 60 { b.swaps.push((k, to)) } }
+    for (id, at) in was { if b.changes.find_index({ c => c.id == id }) is .Some(i) && b.stands(b.changes[i].clone()) != at { b.stands_anew(id, at, false) } }
+    say("{\"do\":\"spots\",\"v\":[${std.text.join([("[${quoted(s.0)},${quoted(s.1)}]") for s in b.spots], ",")}],\"gone\":[${std.text.join([quoted(s.0) for s in b.swaps], ",")}]}")
+    b.tell_face()
+}
+/// Puts one away or brings it back, without forgetting where it belongs.
+fn Tiny.put_off(mut b: Tiny, id: u32, off: bool) needs { std.sys.Fs, std.sys.Env } {
+    let i = b.room_at(id) ?? return
+    let c = b.changes[i].clone()
+    let at = b.docked(id).replace("-", "")
+    if at == "" { at = if c.room == "float" { "float.${b.floats_at(c)}" } else { c.room.clone() } }
+    b.dock(id, if off { "$at-" } else { at })
+}
+test "a place of one's own has a plain name" { assert is_own("own:topbar") && is_own("own:a1") && !is_own("own:") && !is_own("own:x=1") && !is_own("own:Top bar") && !is_own("topbar") && moves("own:topbar") }
 /// What rooms ask for is counted from here, so that an answer finds its way back to the right one.
-const ROOM_CALLS: u32 = 2_000_000
+const ROOM_CALLS: u32 = 2_000_000_000
 struct RoomCall { n: u32, key: str, own: u32 }
 struct RoomTime { feature: u32, key: str, minutes: u64, next: u64 }
 
@@ -80,6 +122,14 @@ fn Tiny.room_at(b: Tiny, id: u32) -> Option<u64> { b.changes.find_index({ c => c
 fn Tiny.call_back(b: Tiny, kind: str, feature: u32, key: str, v: str) needs { Web } {
     if b.room_at(feature).is_some() { say("{\"do\":\"roomheard\",\"id\":$feature,\"kind\":\"$kind\",\"key\":${quoted(key)},\"v\":$v}") } else { face_js("__heard('$kind',${quoted("$feature:$key")}${if v == "null" { "" } else { ",$v" }})") }
 }
+/// The button of a card that floats puts it away, and brings it back. False when it doesn't float.
+fn Tiny.float_pressed(mut b: Tiny, id: u32) -> bool needs { Web, std.sys.Fs, std.sys.Env } {
+    let i = b.room_at(id) ?? return false
+    let c = b.changes[i].clone()
+    if b.stands(c) != "float" { return false }
+    if b.docked(id).ends_with("-") { b.put_off(id, false); b.show_room(id, true) } else { say("{\"do\":\"popout\",\"key\":\"$id:pane\",\"name\":\"\",${c.reach(b.data)},\"d\":{\"close\":true}}") }
+    true
+}
 fn Tiny.not_away(mut b: Tiny, id: u32) needs { std.sys.Fs, std.sys.Env } { if b.docked(id) == "over-" { b.dock(id, "") } }
 /// Off the window, until it is wanted again, also after a new start.
 fn Tiny.put_away(mut b: Tiny, id: u32) needs { Web, std.sys.Fs, std.sys.Env } { b.dock(id, "over-"); say("{\"do\":\"over\",\"key\":\"$id:pane\",\"d\":{\"hide\":true}}") }
@@ -87,7 +137,7 @@ fn Tiny.put_away(mut b: Tiny, id: u32) needs { Web, std.sys.Fs, std.sys.Env } { 
 fn Tiny.features_told(b: Tiny) -> str { "[${std.text.join([("{\"id\":${c.id},\"name\":${quoted(c.name)},\"note\":${quoted(c.note)},\"on\":${!c.off},\"builtin\":${c.builtin},${c.about_it()},\"commands\":[${std.text.join([("{\"name\":${quoted(k.name)},\"about\":${quoted(k.about)}}") for k in b.commands if k.feature == c.id && !c.off], ",")}]}") for c in b.changes], ",")}]" }
 fn Change.about_it(c: Change) -> str { "\"app\":${c.room != ""},\"sign\":${quoted(c.sign)},\"group\":${quoted(c.topic)},\"built\":${c.built},\"asked\":${quoted(c.asked)}" }
 /// What the interface needs to keep a place for each: its name and how large it is. Nothing of what is in it.
-fn Tiny.rooms_told(b: Tiny) -> str { std.text.join([("{\"id\":${c.id},\"name\":${quoted(c.name)},\"place\":\"${b.stands(c)}\",\"moves\":${moves(c.room)},\"live\":${!c.live.is_empty()},\"away\":${b.docked(c.id).ends_with("-")},\"w\":${c.room_w},\"h\":${c.room_h},\"sign\":${quoted(c.sign)}}") for c in b.changes if !c.off && c.room != ""], ",") }
+fn Tiny.rooms_told(b: Tiny) -> str { std.text.join([("{\"id\":${c.id},\"name\":${quoted(c.name)},\"place\":\"${b.stands(c)}\",\"home\":\"${b.belongs(c)}\",\"corner\":${quoted(b.floats_at(c))},\"moves\":${moves(c.room)},\"live\":${!c.live.is_empty()},\"away\":${b.docked(c.id).ends_with("-")},\"w\":${c.room_w},\"h\":${c.room_h},\"sign\":${quoted(c.sign)}}") for c in b.changes if !c.off && c.room != ""], ",") }
 /// Rooms outside the window, and those that have to go on out of sight, are made at once. The others when their place is seen.
 fn Tiny.rooms_up(mut b: Tiny) needs { Web } {
     // One that is gone, or switched off, stops at once, with all it had outside the window.
@@ -101,7 +151,9 @@ fn Tiny.rooms_up(mut b: Tiny) needs { Web } {
     b.room_times.retain({ t => b.changes.any({ c => c.id == t.feature && !c.off }) })
     // A tab of an app that isn't there any longer goes as well.
     for g in [app_in(t.url) for t in b.tabs if app_in(t.url) != 0 && app_in(t.url) != SETTINGS_TAB] { if b.room_at(g).is_none() { b.untab(g) } }
-    for c in b.changes { if !c.off && c.room != "" { let at = b.stands(c); let told = b.docked(c.id); if (at is "window" | "corner" | "desktop" | "menubar" | "over") && !told.ends_with("-") && (at != "window" || told != "") { b.show_room(c.id, false) } else if c.awake { say("{\"do\":\"roomup\",\"key\":\"${c.id}:pane\",${c.reach(b.data)},\"d\":{}}") } } }
+    // Those outside belong to no window, so only the oldest one opens them.
+    let first = b.all_desks()[0] == b.desk
+    for c in b.changes { if !c.off && c.room != "" { let at = b.stands(c); let told = b.docked(c.id); if !first && (at is "window" | "corner" | "float" | "desktop" | "menubar") { continue }; if (at is "window" | "corner" | "float" | "desktop" | "menubar" | "over") && !told.ends_with("-") && (at != "window" || told != "") { b.show_room(c.id, false) } else if c.awake { say("{\"do\":\"roomup\",\"key\":\"${c.id}:pane\",${c.reach(b.data)},\"d\":{}}") } } }
 }
 fn Tiny.show_room(mut b: Tiny, id: u32, fresh: bool) needs { Web } {
     let i = b.room_at(id) ?? return
@@ -110,6 +162,8 @@ fn Tiny.show_room(mut b: Tiny, id: u32, fresh: bool) needs { Web } {
     let at = b.stands(c)
     match at {
         "tab" => if fresh { b.open_app(id) }
+        p if p is "sidebar" | "home" || is_own(p) => { say("{\"do\":\"roomup\",\"key\":\"$id:pane\",${c.reach(b.data)},\"d\":{}}") }
+        "float" => { say("{\"do\":\"popout\",\"key\":\"$id:pane\",\"name\":${quoted(c.name)},${c.reach(b.data)},\"d\":{\"applet\":true,\"title\":${quoted(c.name)},\"width\":${std.num.min(w, 460)},\"height\":${std.num.min(h, 560)},\"now\":$fresh,\"room\":true,\"bare\":true,\"inside\":\"${b.floats_at(c)}\"}}") }
         "over" => { say("{\"do\":\"over\",\"key\":\"$id:pane\",${c.reach(b.data)},\"d\":{}}") }
         "menubar" => say("{\"do\":\"menubar\",\"key\":\"$id:main\",\"name\":${quoted(c.name)},${c.reach(b.data)},\"d\":{\"applet\":true,\"symbol\":${quoted(if c.sign == "" { "square.grid.2x2" } else { c.sign })},\"title\":\"\",\"width\":$w,\"height\":$h}}")
         "window" | "corner" | "desktop" => { say("{\"do\":\"popout\",\"key\":\"$id:pane\",\"name\":${quoted(c.name)},${c.reach(b.data)},\"d\":{\"applet\":true,\"title\":${quoted(c.name)},\"width\":$w,\"height\":$h,\"now\":$fresh,\"room\":${at != "desktop"}${if at == "corner" && c.live.is_empty() { ",\"bare\":true,\"corner\":\"top right\"" } else if at == "desktop" { ",\"bare\":true,\"desktop\":true,\"spaces\":true" } else { "" }}}}") }
@@ -117,13 +171,14 @@ fn Tiny.show_room(mut b: Tiny, id: u32, fresh: bool) needs { Web } {
     }
 }
 /// What each may ask for. With live programs it is less: what comes in from outside must never be able to type into them.
-const ROOM_MAY: [str; 39] = ["pressed", "shortcuts", "symbol", "badge", "features", "launch", "switch", "act", "share", "frame", "memory", "command", "keys", "hotkey", "show", "hide", "size", "front", "every", "page", "pagetext", "history", "fetch", "read", "open", "claude", "run", "save", "reveal", "notify", "copy", "busy", "apps", "openapp", "folder", "menubar", "popout", "capture", "appicon"]
+const ROOM_MAY: [str; 41] = ["list", "sifted", "pressed", "shortcuts", "symbol", "badge", "features", "launch", "switch", "act", "share", "frame", "memory", "command", "keys", "hotkey", "show", "hide", "size", "front", "every", "page", "pagetext", "history", "fetch", "read", "open", "claude", "run", "save", "reveal", "notify", "copy", "busy", "apps", "openapp", "folder", "menubar", "popout", "capture", "appicon"]
 const LIVE_MAY: [str; 9] = ["memory", "command", "keys", "hotkey", "show", "hide", "size", "front", "every"]
 fn Tiny.from_room(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } {
     let key = text_of(e, "key")
     let (id, _) = feature_and(key)
     let i = b.room_at(id) ?? return
     let v = std.json.Value.parse(text_of(e, "v")) ?? return
+    b.by_hand = is_on(e, "hand")
     b.room_nr += 1
     let n = b.room_nr
     if b.room_calls.len() > 400 { let _ = try b.room_calls.remove(0) }
@@ -134,11 +189,11 @@ fn Tiny.from_room(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Fs, std.s
     // Who it is, is not for it to say.
     for k in ["f", "t", "n"] { if v.get_view(k).is_some() { return b.reply(n, false, quoted("That can’t be asked.")) } }
     match what {
-        "show" | "hide" => { let at = b.stands(b.changes[i].clone()); if what == "show" { b.not_away(id); b.show_room(id, true) } else if at == "tab" { b.untab(id) } else if at == "over" { b.put_away(id) } else if at is "window" | "corner" | "desktop" { say("{\"do\":\"popout\",\"key\":\"$id:pane\",\"name\":\"\",${b.changes[i].reach(b.data)},\"d\":{\"close\":true}}") } else { face_js("__showRoom($id,false)") }; b.reply(n, true, "true") }
+        "show" | "hide" => { let at = b.stands(b.changes[i].clone()); if what == "show" { b.not_away(id); b.show_room(id, true) } else if at == "tab" { b.untab(id) } else if at == "over" { b.put_away(id) } else if at is "window" | "corner" | "float" | "desktop" { say("{\"do\":\"popout\",\"key\":\"$id:pane\",\"name\":\"\",${b.changes[i].reach(b.data)},\"d\":{\"close\":true}}") } else { face_js("__showRoom($id,false)") }; b.reply(n, true, "true") }
         // What became of a button that another feature wanted pressed.
         "pressed" => { let to = number_of(v, "to"); b.reply(n, true, "true"); if is_on(v, "ok") { b.reply(to, true, "true") } else { b.reply(to, false, quoted("“${b.changes[i].name}” has no command or button of that name. It has: ${text_of(v, "has")}")) } }
-        "size" => { b.changes[i].room_h = std.num.max(40, std.num.min(number_of(v, "height"), 700)); if b.stands(b.changes[i].clone()) is "window" | "corner" { say("{\"do\":\"popout\",\"key\":\"$id:pane\",\"name\":\"\",${b.changes[i].reach(b.data)},\"d\":{\"only\":\"size\",\"height\":${b.changes[i].room_h}}}") }; b.reply(n, true, "true") }
-        "every" => { let minutes = std.num.max(1, number_of(v, "minutes")).to_u64(); b.room_times.push(RoomTime { feature: id, key: text_of(v, "v"), minutes, next: std.sys.Clock.now() + minutes * 60_000_000_000 }); b.reply(n, true, "true") }
+        "size" => { b.changes[i].room_h = std.num.max(40, std.num.min(number_of(v, "height"), 700)); if b.stands(b.changes[i].clone()) is "window" | "corner" | "float" { say("{\"do\":\"popout\",\"key\":\"$id:pane\",\"name\":\"\",${b.changes[i].reach(b.data)},\"d\":{\"only\":\"size\",\"height\":${b.changes[i].room_h}}}") }; b.reply(n, true, "true") }
+        "every" => { let minutes = std.num.max(1, number_of(v, "minutes")).to_u64(); b.room_times.retain({ t => t.feature != id || t.key != text_of(v, "v") }); b.room_times.push(RoomTime { feature: id, key: text_of(v, "v"), minutes, next: std.sys.Clock.now() + minutes * 60_000_000_000 }); b.reply(n, true, "true") }
         "page" => if b.changes[i].can.contains("page") { b.reply(n, true, b.page_told()) } else { b.reply(n, false, quoted("\"page\" isn’t in \"can\" of change.json.")) }
         "pagetext" => {
             if !b.changes[i].can.contains("pagetext") { return b.reply(n, false, quoted("\"pagetext\" isn’t in \"can\" of change.json.")) }
@@ -160,3 +215,8 @@ fn Tiny.rooms_on(mut b: Tiny) needs { Web, std.sys.Clock } {
     let page = b.page_told()
     if page != b.room_page { b.room_page = page.clone(); for c in b.changes { if c.room != "" && !c.off && c.can.contains("page") { b.call_back("page", c.id, "", page) } } }
 }
+
+/// The places for widgets that the person had made, for a model that may send something there. "" when there are none.
+fn Tiny.spots_told(b: Tiny) -> str { std.text.join([("“${s.1}” (${s.0})") for s in b.spots], ", ") }
+/// The key of such a place, by its key or its name, however that is written.
+fn Tiny.spot_named(b: Tiny, v: str) -> str { let w = std.text.lower(v.trim()); if b.spots.find_index({ s => s.0 == w || std.text.lower(s.1) == w }) is .Some(i) { b.spots[i].0.clone() } else { "" } }

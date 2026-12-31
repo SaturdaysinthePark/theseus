@@ -2,7 +2,7 @@
 static NSMutableDictionary<NSNumber *, NSCountedSet<NSString *> *> *stopped;
 @interface TinyWeb (Traces) @end
 @implementation TinyWeb (Traces)
-- (void)_webView:(WKWebView *)w contentRuleListWithIdentifier:(NSString *)i performedAction:(id)a forURL:(NSURL *)u { NSNumber *nr = number(w); if (nr.integerValue <= FACE || nr.integerValue >= TRY || !askYes(a, @"blockedLoad") || !u.host.length) return; stopped = stopped ?: [NSMutableDictionary new]; if (!stopped[nr]) stopped[nr] = [NSCountedSet new]; if (stopped[nr].count < 400) [stopped[nr] addObject:u.host.lowercaseString]; }
+- (void)_webView:(WKWebView *)w contentRuleListWithIdentifier:(NSString *)i performedAction:(id)a forURL:(NSURL *)u { NSNumber *nr = number(w); if (nr.integerValue <= FACE || nr.integerValue >= TRY || !askYes(a, @"blockedLoad") || !u.host.length) return; askedStopped(nr, u); stopped = stopped ?: [NSMutableDictionary new]; if (!stopped[nr]) stopped[nr] = [NSCountedSet new]; if (stopped[nr].count < 400) [stopped[nr] addObject:u.host.lowercaseString]; }
 @end
 static void freshTraces(NSNumber *nr) { [stopped removeObjectForKey:nr]; }
 static BOOL under__(NSString *host, NSString *site) { return [host isEqual:site] || [host hasSuffix:[@"." stringByAppendingString:site]]; }

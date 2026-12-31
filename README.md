@@ -20,8 +20,12 @@ A tiny Mac browser that you change by asking. Tell the chat what you want, such 
 - **Has setups.** Keep different looks and features apart, and switch between them. Original is always there: Theseus as it came.
 - **Shows pages together.** Drag a tab over the page, and the others move aside while you do. Up to eight can stand side by side, and the chat can read all of them.
 - **Runs browser extensions** from the Chrome Web Store and Firefox Add-ons, on macOS 15.4 or later. Not every extension works.
-- **Comes with what a browser needs:** tabs down the side, split view, reading mode, ad and tracker blocking with a view of who was stopped, saved passwords in your Mac's Keychain with a check for reused ones, tabs that sleep or sort themselves by topic, floating video, developer tools, and import from Arc, Chrome, Dia, Brave and Edge. You can change these by asking too.
-- **Stays small.** It takes about 2.4 MB (the ad-block lists it fetches need more), because pages are shown by WebKit, which is already part of macOS. The app itself is written in [Blood](https://github.com/anomalyco/blood), with a little Objective-C to reach WebKit.
+- **Has spaces.** Each has its own tabs, groups and pins, with an icon at the foot of the sidebar and ⌃1 to ⌃9. Arc's spaces come over as spaces.
+- **Has several windows.** Drag tabs, whole groups or pages from one to the other, or out onto the desktop. Private windows say so in a place that no theme can change.
+- **Puts widgets where you want them:** in the sidebar, at a corner of the page, in a tab, the panel or a window of their own.
+- **Can say why a page doesn't work.** Ask, and it looks at the page's network, console and elements. Tokens and addresses are cut out before a model sees anything.
+- **Comes with what a browser needs:** tabs down the side, split view, reading mode, ad and tracker blocking with a view of who was stopped, saved passwords in your Mac's Keychain with a check for reused ones, tabs that sleep or sort themselves by topic, floating video, developer tools, and import from Arc, Chrome, Dia, Brave, Edge, Firefox, Zen, Vivaldi and Opera, and from the file that Safari exports. You can change these by asking too.
+- **Stays small.** It takes about 2.5 MB (the ad-block lists it fetches need more), because pages are shown by WebKit, which is already part of macOS. The app itself is written in [Blood](https://github.com/anomalyco/blood), with a little Objective-C to reach WebKit.
 
 ## Installing it
 
@@ -46,7 +50,7 @@ Without one, Theseus still works as a normal browser. What you ask, the page it'
 
 ## Please know
 
-This is a beta (0.3.0.2), and nobody outside the project has reviewed its security. **Don't use it for banking or other sensitive accounts yet.** Only add features that you asked for yourself. Small apps are kept apart, but features that change the browser itself share one space, and can see things like the names of your open tabs. It has no passkeys.
+This is a beta (0.4.0), and nobody outside the project has reviewed its security. **Don't use it for banking or other sensitive accounts yet.** Only add features that you asked for yourself. Small apps are kept apart, but features that change the browser itself share one space, and can see things like the names of your open tabs. It has no passkeys.
 
 ## Building it yourself
 

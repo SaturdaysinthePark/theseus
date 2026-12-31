@@ -1,5 +1,16 @@
+# What is built, or fetched
 /out/
 /.blood/
-/website/
 node_modules/
+__pycache__/
+*.o
+
+# Only on one Mac
 .DS_Store
+.env
+*.log
+*.ips
+/.claude/
+
+# Kept apart from the browser
+/website/

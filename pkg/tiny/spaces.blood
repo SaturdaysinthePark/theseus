@@ -1,0 +1,377 @@
+/// Spaces: a name, a sign, a colour, and tabs of their own. A window shows one of them. A tab says which one it is in (`Tab.space`), and 0 is no
+/// space: it belongs to its window alone, as all tabs do as long as nobody has made a second space. The tabs of a space that isn't in sight stay with
+/// the window that showed it last, live, and go to another window when the space is opened there. So a space is only ever in one window.
+namespace tiny
+
+struct Space { id: u32 = 0, name: str = "", sign: str = "", tint: str = "" }
+const SPACES: u32 = 9024
+const MOST_SPACES: u64 = 40
+
+fn Tiny.has_space(b: Tiny, id: u32) -> bool { b.spaces.any({ s => s.id == id }) }
+/// Whether they are told apart at all. With the feature switched off all tabs of a window stand in one list, as before there were any.
+fn Tiny.spaced(b: Tiny) -> bool { !b.spaces.is_empty() && !b.secret && b.is_there(SPACES) }
+fn Tiny.in_sight(b: Tiny, t: Tab) -> bool { t.space == b.space || !b.spaced() }
+fn Tiny.sees(b: Tiny, id: u32) -> bool { if b.at(id) is .Some(i) { b.tabs[i].space == b.space || !b.spaced() } else { false } }
+/// The tabs in sight, by their numbers, and whether there are none.
+fn Tiny.seen_tabs(b: Tiny) -> Vec<u32> { let all = !b.spaced(); [t.id for t in b.tabs if all || t.space == b.space] }
+fn Tiny.bare(b: Tiny) -> bool { let all = !b.spaced(); !b.tabs.any({ t => all || t.space == b.space }) }
+/// What comes to the front when the one in front goes, which stood at `i`: the one used before it, else the next in the column. 0 when none is left in sight.
+fn Tiny.after_it(b: Tiny, i: u64) -> u32 {
+    for r in b.recent { if b.sees(r) { return r } }
+    let last = 0u32
+    for k in 0..b.tabs.len() { if b.in_sight(b.tabs[k]) { last = b.tabs[k].id; if k >= i { return last } } }
+    last
+}
+/// The tab of a space that was in front there last. 0 when nobody has looked at any yet, as nothing is loaded then.
+fn Tiny.last_in(b: Tiny, space: u32) -> u32 { for r in b.recent { if b.at(r) is .Some(i) && b.tabs[i].space == space && !b.tabs[i].peek { return r } }; 0 }
+
+/// A space by its name, or by a part of it. 0 when there is none.
+fn Tiny.space_called(b: Tiny, name: str) -> u32 {
+    let w = std.text.lower(name.trim())
+    if w == "" { return 0 }
+    for s in b.spaces { if std.text.lower(s.name) == w { return s.id } }
+    for s in b.spaces { if std.text.lower(s.name).contains(w) { return s.id } }
+    0
+}
+/// The window that shows a space, or else has its tabs. 0 when none does.
+fn Tiny.home_of(b: Tiny, space: u32) -> u32 {
+    if space == 0 { return b.desk }
+    if b.space == space { return b.desk }
+    for d in b.desks { if d.space == space { return d.id } }
+    if b.tabs.any({ t => t.space == space }) { return b.desk }
+    for d in b.desks { if d.tabs.any({ t => t.space == space }) { return d.id } }
+    0
+}
+fn Tiny.shown_in(b: Tiny, space: u32) -> u32 { if b.space == space { return b.desk }; for d in b.desks { if d.space == space { return d.id } }; 0 }
+/// A window that may have spaces: the one at hand, the one used last, or any that isn't private.
+fn Tiny.open_desk(b: Tiny, but: u32) -> u32 {
+    if b.desk != but && !b.secret { return b.desk }
+    if b.desk_front != but && b.has_desk(b.desk_front) && !b.is_secret(b.desk_front) { return b.desk_front }
+    for w in b.all_desks() { if w != but && !b.is_secret(w) { return w } }
+    0
+}
+
+/// Tabs go from the window at hand to another one with their pages, as they are. That one is at hand afterwards. `space` says in which they are there, or
+/// each stays in its own. What is in front in either is for the caller to say.
+fn Tiny.pass_tabs(mut b: Tiny, go: Vec<u32>, to: u32, before: u32, space: Option<u32>) needs { Web, std.sys.Random } {
+    let from = b.desk
+    if to == from || go.is_empty() || !b.has_desk(to) { return }
+    say("{\"do\":\"handover\",\"ids\":[${std.text.join([("$g") for g in go], ",")}],\"to\":$to}")
+    let moved: Vec<Tab> = []
+    for g in go { if b.at(g) is .Some(k) { moved.push(b.tabs[k].clone()) } }
+    let used = [r for r in b.recent if go.contains(r)]
+    b.tabs.retain({ t => !go.contains(t.id) })
+    b.recent.retain({ r => !go.contains(r) })
+    b.stack.retain({ r => !go.contains(r) })
+    if go.contains(b.active) { b.active = 0 }
+    // What the chat does with such a page goes on there.
+    for i in 0..b.jobs.len() { if go.contains(b.jobs[i].view) || (b.jobs[i].view == 0 && go.contains(b.jobs[i].from)) { b.jobs[i].desk = to } }
+    b.turn_to(to)
+    let k = b.at(before) ?? b.tabs.len()
+    for t in move moved {
+        // A pinned page can be open in both. Then this one is just another tab here.
+        if b.tabs.any({ x => x.key == t.key }) { t.key = new_key() }
+        if space is .Some(s) { t.space = s }
+        b.tabs.insert(k, move t) catch { _ => {} }
+        k += 1
+    }
+    for r in used { b.recent.push(r) }
+}
+/// Tabs of spaces that no window has at the moment, as only private ones are open: they lie there asleep. Taken up by the window at hand.
+fn Tiny.unpark(mut b: Tiny, only: Option<u32>) {
+    if b.secret { return }
+    let stay: Vec<Tab> = []
+    for t in move std.mem.take(mut b.parked) { if only is .Some(s) && t.space != s { stay.push(move t) } else { b.tabs.push(move t) } }
+    b.parked = stay
+}
+
+/// A pinned page may be open in two spaces under one name. Where those come together only the first keeps it, or the other would stand behind the pin, unseen.
+fn Tiny.own_names(mut b: Tiny) needs { std.sys.Random } {
+    let one = !b.is_there(SPACES)
+    for i in 1..b.tabs.len() { let twin = false; for j in 0..i { if b.tabs[j].key == b.tabs[i].key && (one || b.tabs[j].space == b.tabs[i].space) { twin = true } }; if twin && app_in(b.tabs[i].url) == 0 { b.tabs[i].key = new_key() } }
+}
+
+/// Turns to a space, in the window where it is open, or else in the one at hand. Its live pages come along if another window has them.
+fn Tiny.go_space(mut b: Tiny, id: u32) needs { Web, std.sys.Random } {
+    if b.secret || id == b.space || (id != 0 && !b.has_space(id)) { return }
+    if id != 0 {
+        let shown = b.shown_in(id)
+        if shown != 0 { b.turn_to(shown); b.desk_front = shown; return say("{\"do\":\"raise\"}") }
+        let me = b.desk
+        for w in b.all_desks() { if w != me { b.turn_to(w); let ids = [t.id for t in b.tabs if t.space == id]; b.pass_tabs(ids, me, 0, .None); b.turn_to(me) } }
+        b.unpark(.Some(id))
+    }
+    let to = b.last_in(id)
+    b.space = id
+    b.walk = 0
+    b.stack = []
+    b.show_tab(to)
+}
+/// Turns to a tab, wherever it is.
+fn Tiny.go_tab(mut b: Tiny, id: u32) needs { Web, std.sys.Random } {
+    // 0 is none: the empty page, or the home that a feature made.
+    if id == 0 || b.at(id).is_some() { return b.show_tab(id) }
+    let s = 0u32
+    for d in b.desks { for t in d.tabs { if t.id == id { s = t.space } } }
+    for t in b.parked { if t.id == id { s = t.space } }
+    if s == 0 || b.secret { return }
+    b.go_space(s)
+    if b.at(id).is_some() { b.show_tab(id) }
+}
+
+/// A new one. The first time, what is open in the window becomes a space as well, or it would have no place in the row. Gives its number, 0 when there can't be any.
+fn Tiny.new_space(mut b: Tiny, name: str, sign: str, tint: str, first: bool) -> u32 {
+    if b.secret || !b.is_there(SPACES) || b.spaces.len() >= MOST_SPACES { return 0 }
+    if b.spaces.is_empty() && first {
+        b.space_last += 1
+        let id = b.space_last
+        let was: view Space = b.lone
+        b.spaces.push(Space { id, name: if was.name == "" { "Main" } else { was.name.clone() }, sign: was.sign.clone(), tint: was.tint.clone() })
+        for i in 0..b.tabs.len() { if b.tabs[i].space == 0 { b.tabs[i].space = id } }
+        b.space = id
+    }
+    b.space_last += 1
+    let id = b.space_last
+    let n = plain_label(name)
+    b.spaces.push(Space { id, name: if n == "" { "Space ${b.spaces.len() + 1}" } else { n }, sign: plain_sign(sign), tint: plain_tint(tint) })
+    id
+}
+/// Names, signs and colours may come from the file of another browser, or from a model.
+fn plain_label(s: str) -> str { let t = s.trim().replace("\n", " ").replace("\r", " "); t[0..t.floor_char_boundary(std.num.min(t.len(), 40))].trim().clone() }
+fn plain_sign(s: str) -> str { if s.len() > 40 || s.contains("<") || s.contains("\"") { "" } else { s.trim().clone() } }
+fn plain_tint(s: str) -> str { if s.len() == 7 && s.starts_with("#") && std.bytes.of_str(s[1..7]).all({ c => c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102 }) { s.clone() } else { "" } }
+
+/// Tabs go into a space, to its end, in whichever window that is. The one at hand stays where it is.
+fn Tiny.into_space(mut b: Tiny, ids: Vec<u32>, to: u32) needs { Web, std.sys.Random } {
+    if b.secret || to == b.space || (to != 0 && !b.has_space(to)) { return }
+    let at = b.desk
+    let go = [i for i in ids if b.at(i) is .Some(k) && app_in(b.tabs[k].url) == 0 && i != b.peek]
+    if go.is_empty() { return }
+    if b.peek != 0 { let p = b.peek; b.peek = 0; b.close(p) }
+    let place = b.at(b.active) ?? 0
+    let front = go.contains(b.active)
+    let home = b.home_of(to)
+    if home != 0 && home != at { b.pass_tabs(go, home, 0, .Some(to)); b.turn_to(at) }
+    else { b.unpark(.Some(to)); for g in go { if b.at(g) is .Some(k) { b.tabs[k].space = to } }; b.stack.retain({ r => !go.contains(r) }); for g in go { b.move_tab(g, 0) }; b.own_names() }
+    if front { b.show_tab(b.after_it(place)) }
+    b.keep_at = 0
+}
+
+/// A space goes. Its tabs are kept, as a group in the one beside it, or closed.
+fn Tiny.drop_space(mut b: Tiny, id: u32, keep: bool) needs { Web, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let at = b.spaces.find_index({ s => s.id == id }) ?? return
+    if b.spaces.len() < 2 { return }
+    let near = b.spaces[if at > 0 { at - 1 } else { 1 }].id
+    let gone = b.spaces[at].clone()
+    let me = b.desk
+    // All of it in one window: the one that has it, or the one at hand.
+    let home = b.home_of(id)
+    if home != 0 { b.turn_to(home) }
+    if b.peek != 0 { let p = b.peek; b.peek = 0; b.close(p) }
+    b.unpark(.Some(id))
+    let ids = [t.id for t in b.tabs if t.space == id]
+    let showed = b.space == id
+    if keep {
+        let keys = [t.key.clone() for t in b.tabs if t.space == id && !t.private && !t.peek && app_in(t.url) == 0]
+        let to = b.home_of(near)
+        if to != 0 && to != b.desk { let from = b.desk; b.pass_tabs(ids, to, 0, .Some(near)); b.turn_to(from) } else { b.unpark(.Some(near)); for i in 0..b.tabs.len() { if b.tabs[i].space == id { b.tabs[i].space = near } }; for g in ids { b.move_tab(g, 0) }; b.own_names() }
+        if !keys.is_empty() { let from = b.desk; if to != 0 { b.turn_to(to) }; b.tell_face_kept(gone, near, keys); b.turn_to(from) }
+    } else {
+        for j in [j.id for j in b.jobs if j.kind == Kind.Drive && ids.contains(j.view)] { b.end_job(j, "That space was closed, so I stopped.") }
+        if ids.contains(b.active) { b.active = 0 }
+        for g in ids { b.close(g) }
+    }
+    b.spaces.retain({ s => s.id != id })
+    if showed {
+        // The window turns to the one beside it, or, when that is open elsewhere, to one that isn't.
+        let next = near
+        if b.shown_in(near) != 0 { next = 0; for s in b.spaces { if next == 0 && b.shown_in(s.id) == 0 { next = s.id } } }
+        b.space = u32.MAX
+        b.go_space(next)
+    }
+    b.turn_to(me)
+    b.settle()
+    b.keep_at = 0
+}
+/// With one left there is nothing to tell apart any more, and its tabs belong to their window again. What it was called is known for the next time.
+fn Tiny.settle(mut b: Tiny) needs { Web, std.sys.Random } {
+    if b.spaces.len() != 1 { return }
+    b.lone = b.spaces[0].clone()
+    let id = b.lone.id
+    let me = b.desk
+    let to = b.home_of(id)
+    if to != 0 { b.turn_to(to) } else { let w = b.open_desk(0); if w != 0 { b.turn_to(w) } }
+    b.unpark(.None)
+    b.spaces = []
+    for w in b.all_desks() { b.turn_to(w); for i in 0..b.tabs.len() { b.tabs[i].space = 0 }; b.own_names(); b.space = 0; if b.active == 0 && !b.tabs.is_empty() { b.show_tab(b.after_it(0)) } }
+    b.turn_to(me)
+}
+
+/// What the interface knows of them, once there are any.
+fn Tiny.spaces_told(b: Tiny) -> str {
+    if !b.spaced() { return "" }
+    let all = b.every_tab()
+    for t in b.parked { all.push(t.clone()) }
+    let rows = [("{\"id\":${s.id},\"name\":${quoted(s.name)},\"sign\":${quoted(s.sign)},\"tint\":\"${s.tint}\",\"n\":${[t.id for t in all if t.space == s.id && !t.peek].len()},\"open\":${{ let w = b.shown_in(s.id); w != 0 && w != b.desk }}}") for s in b.spaces]
+    // Pages that are live out of sight: they may play something, and fall asleep after a while.
+    let away = [("{\"id\":${t.id},\"key\":\"${t.key}\",\"url\":${quoted(t.url)},\"title\":${quoted(t.title)},\"named\":${quoted(t.named)},\"icon\":${quoted(t.icon)},\"loading\":${t.loading},\"asleep\":false,\"sound\":${t.sound},\"muted\":${t.muted},\"space\":${t.space}}") for t in b.tabs if t.space != b.space && !t.asleep && !t.private && !t.peek && app_in(t.url) == 0]
+    "\"space\":${b.space},\"spaces\":[${std.text.join(rows, ",")}],\"own\":${b.space == 0 || b.tabs.any({ t => t.space == 0 })},\"away\":[${std.text.join(away, ",")}],"
+}
+/// For the address box: tabs of the other spaces, wherever they are.
+fn Tiny.say_away(b: Tiny) needs { Web } {
+    let rows: Vec<str> = []
+    if b.spaced() {
+        let all = b.every_tab()
+        for t in b.parked { all.push(t.clone()) }
+        for t in all { if t.space != b.space && t.space != 0 && !t.private && !t.peek && t.url.starts_with("http") && b.spaces.find_index({ s => s.id == t.space }) is .Some(i) { rows.push("{\"id\":${t.id},\"space\":${t.space},\"title\":${quoted(t.called())},\"url\":${quoted(t.url)},\"icon\":${quoted(t.icon)},\"note\":${quoted("in ${b.spaces[i].name}")}}") } }
+    }
+    face_js("__away([${std.text.join(rows, ",")}])")
+}
+/// Its tabs are here now, and stand together under the name that it had. Whoever keeps the groups does that, once the tabs are told of.
+fn Tiny.tell_face_kept(mut b: Tiny, s: Space, near: u32, keys: Vec<str>) needs { Web } {
+    let js = "__spaceKept({name:${quoted(s.name)},sign:${quoted(s.sign)},tint:\"${s.tint}\",space:$near,keys:[${std.text.join([quoted(k) for k in keys], ",")}]})"
+    if b.ready { face_js(js) } else { b.later.push(js) }
+}
+/// The Window menu, and the keys: for the window that is in front.
+fn Tiny.tell_menu(mut b: Tiny) needs { Web, std.sys.Random } {
+    let able = !b.secret && b.is_there(SPACES)
+    let now = if b.spaced() { "{\"do\":\"spaces\",\"able\":true,\"now\":${b.space},\"v\":[${std.text.join([quoted(s.name) for s in b.spaces], ",")}],\"ids\":[${std.text.join([("${s.id}") for s in b.spaces], ",")}]}" } else { "{\"do\":\"spaces\",\"now\":0,\"v\":[],\"ids\":[],\"able\":$able}" }
+    if now != b.menu_told { b.menu_told = now.clone(); say(now); if !b.spaces.is_empty() && !b.is_there(SPACES) { let at = b.desk; for w in b.all_desks() { b.turn_to(w); b.own_names() }; b.turn_to(at) } }
+}
+
+/// What the interface asks for.
+fn Tiny.space_do(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let id = number_of(q, "id")
+    let i = b.spaces.find_index({ s => s.id == id })
+    match text_of(q, "how") {
+        "go" => b.go_space(id)
+        "new" => { let n = b.new_space(text_of(q, "name"), text_of(q, "sign"), text_of(q, "tint"), true); if n != 0 { b.go_space(n); if is_on(q, "ask") { b.ask_name(n) } } }
+        // Tabs that are here become one: a group, as a rule.
+        "make" => { let ids = list_of(q, "ids"); let n = b.new_space(text_of(q, "name"), text_of(q, "sign"), text_of(q, "tint"), true); if n != 0 { b.into_space(ids, n); if ids.any({ g => b.at(g).is_some() }) && ids.len() > 0 && b.last_in(n) == 0 { b.recent.push(ids[0]) }; b.go_space(n) } }
+        "move" => b.into_space(list_of(q, "ids"), id)
+        "delete" => b.drop_space(id, !is_on(q, "close"))
+        "name" => if i is .Some(k) { let n = plain_label(text_of(q, "v")); if n != "" { b.spaces[k].name = n } }
+        "sign" => if i is .Some(k) { b.spaces[k].sign = plain_sign(text_of(q, "v")) }
+        "tint" => if i is .Some(k) { b.spaces[k].tint = plain_tint(text_of(q, "v")) }
+        "order" => if i is .Some(k) { let s = b.spaces.remove(k) catch { _ => return }; let to = b.spaces.find_index({ x => x.id == number_of(q, "before") }) ?? b.spaces.len(); b.spaces.insert(to, move s) catch { _ => {} } }
+        "import" => b.import_spaces(list_in(q.get("v") ?? std.json.Value.Null))
+        _ => {}
+    }
+}
+fn Tiny.ask_name(mut b: Tiny, id: u32) needs { Web } { let js = "__nameSpace($id)"; if b.ready { b.tell_face(); face_js(js) } else { b.later.push(js) } }
+/// Spaces of another browser with their pages, which stay asleep. One that is there by its name only gets what it lacks.
+fn Tiny.import_spaces(mut b: Tiny, all: Vec<std.json.Value>) needs { Web, std.sys.Random } {
+    if b.secret { return }
+    let begins = b.spaces.is_empty()
+    // An empty window has nothing that would need a space of its own.
+    let first = b.tabs.any({ t => !t.private }) || all.len() < 2
+    let to = 0u32
+    for v in all {
+        let name = plain_label(text_of(v, "name"))
+        let id = if b.spaces.find_index({ s => s.name == name }) is .Some(i) && !(begins && i == 0 && first) { b.spaces[i].id } else { b.new_space(name, text_of(v, "sign"), text_of(v, "tint"), first) }
+        if id == 0 { continue }
+        let had: Vec<str> = []
+        for t in b.every_tab() { if t.space == id { had.push(t.url.clone()) } }
+        for t in b.parked { if t.space == id { had.push(t.url.clone()) } }
+        let at = b.home_of(id)
+        let me = b.desk
+        if at != 0 { b.turn_to(at) }
+        for x in list_in(v.get("pins") ?? std.json.Value.Null) { if !had.contains(text_of(x, "url")) { b.lay_down(x, id) } }
+        b.turn_to(me)
+        if to == 0 { to = id }
+    }
+    if begins && to != 0 && !first { b.go_space(to) }
+    b.keep_at = 0
+}
+/// A tab that lies there asleep. Nothing is loaded until somebody looks at it.
+fn Tiny.lay_down(mut b: Tiny, x: std.json.Value, space: u32) {
+    let u = text_of(x, "url")
+    let key = text_of(x, "key")
+    if !u.starts_with("http") || b.tabs.len() > 600 || key == "" || key.contains("\"") || key.contains("\\") || b.tabs.any({ t => t.key == key }) { return }
+    b.tabs.push(Tab { id: b.next, key, url: u, title: text_of(x, "title"), named: text_of(x, "named"), loading: false, asleep: true, private: b.secret, space, icon: b.icons.get_cloned(host_of(u)) ?? "" })
+    b.next += 1
+}
+
+/// What is kept of them, beside the tabs: which there are, which one each window shows, and the tab that was last in front in each. An older version writes
+/// the tabs without saying where they belong, so their names are here as well.
+fn space_row(s: Space) -> str { "{\"id\":${s.id},\"name\":${quoted(s.name)},\"sign\":${quoted(s.sign)},\"tint\":\"${s.tint}\"}" }
+fn Tiny.spaces_to_keep(b: Tiny) -> str {
+    if b.spaces.is_empty() { return if b.lone.id == 0 { "" } else { "{\"lone\":${space_row(b.lone)}}" } }
+    let shown: Vec<str> = []
+    if !b.secret { shown.push("{\"win\":${b.desk},\"space\":${b.space}}") }
+    for d in b.desks { if !d.secret { shown.push("{\"win\":${d.id},\"space\":${d.space}}") } }
+    let last: Vec<str> = []
+    let all: Vec<(u32, str)> = []
+    let lots: Vec<(Vec<Tab>, Vec<u32>)> = [([t.clone() for t in b.tabs], b.recent.clone()), ([t.clone() for t in b.parked], [])]
+    for d in b.desks { lots.push(([t.clone() for t in d.tabs], d.recent.clone())) }
+    for (tabs, recent) in lots {
+        let seen: Vec<u32> = []
+        for r in recent { for t in tabs { if t.id == r && t.space != 0 && !t.private && !seen.contains(t.space) { seen.push(t.space); last.push(quoted("${t.space} ${t.key}")) } } }
+        for t in tabs { if t.space != 0 && !t.private && !t.peek { all.push((t.space, quoted(t.key))) } }
+    }
+    let rows = [("\"${s.id}\":[${std.text.join([x.1.clone() for x in all if x.0 == s.id], ",")}]") for s in b.spaces]
+    "{\"spaces\":[${std.text.join([space_row(s) for s in b.spaces], ",")}],\"shown\":[${std.text.join(shown, ",")}],\"last\":[${std.text.join(last, ",")}],\"has\":{${std.text.join(rows, ",")}}}"
+}
+fn one_space(x: std.json.Value) -> Space { Space { id: number_of(x, "id"), name: plain_label(text_of(x, "name")), sign: plain_sign(text_of(x, "sign")), tint: plain_tint(text_of(x, "tint")) } }
+struct KeptSpaces { all: Vec<Space> = [], lone: Space = Space {}, shown: Vec<(u32, u32)> = [], last: Vec<str> = [], has: Map<str, u32> = Map.new() }
+fn read_spaces(text: str) -> KeptSpaces {
+    let out = KeptSpaces {}
+    let v = std.json.Value.parse(text) ?? return out
+    for x in list_in(v.get("spaces") ?? std.json.Value.Null) { let s = one_space(x); if s.id != 0 && s.name != "" && out.all.len() < MOST_SPACES && !out.all.any({ y => y.id == s.id }) { out.all.push(s) } }
+    out.lone = one_space(v.get("lone") ?? std.json.Value.Null)
+    for x in list_in(v.get("shown") ?? std.json.Value.Null) { out.shown.push((number_of(x, "win"), number_of(x, "space"))) }
+    out.last = strings_of(v, "last")
+    let has = v.get("has") ?? std.json.Value.Null
+    for s in out.all { for k in strings_of(has, "${s.id}") { out.has.insert(k.clone(), s.id) } }
+    out
+}
+/// In which space a kept tab belongs. An older version says nothing about it, and then its name does. One that isn't there any more is none.
+fn KeptSpaces.place(k: KeptSpaces, v: std.json.Value) -> u32 {
+    let id = if v.get_view("space").is_some() { number_of(v, "space") } else { k.has.get_cloned(if text_of(v, "same") == "" { text_of(v, "key") } else { text_of(v, "same") }) ?? k.has.get_cloned(text_of(v, "key")) ?? 0 }
+    if k.all.any({ s => s.id == id }) { id } else { 0 }
+}
+
+test "a tab that goes is followed by one of the same space" {
+    let b = Tiny { data: "/x", html: "", claude: "" }
+    b.changes = []
+    b.spaces = [Space { id: 1, name: "A" }, Space { id: 2, name: "B" }]
+    b.space = 1
+    b.tabs = [Tab { id: 5, space: 1 }, Tab { id: 6, space: 2 }, Tab { id: 7, space: 1 }, Tab { id: 8, space: 2 }]
+    b.recent = [6, 7, 5]
+    assert b.after_it(0) == 7 && b.seen_tabs() == [5, 7] && !b.bare() && b.last_in(2) == 6
+    b.recent = [6]
+    assert b.after_it(0) == 5 && b.after_it(1) == 7 && b.after_it(3) == 7
+    b.space = 0
+    assert b.bare() && b.after_it(0) == 0
+    b.spaces = []
+    b.recent = [8]
+    assert b.after_it(0) == 8 && b.seen_tabs().len() == 4
+}
+test "the first space takes what is open, and one that is left alone is none" {
+    let b = Tiny { data: "/x", html: "", claude: "" }
+    b.tabs = [Tab { id: 5 }, Tab { id: 6 }]
+    let n = b.new_space("  Work ", "star", "#1f9d6b", true)
+    assert n == 2 && b.spaces.len() == 2 && b.spaces[0].name == "Main" && b.spaces[1].name == "Work" && b.space == 1 && b.tabs.all({ t => t.space == 1 })
+    let m = b.new_space("", "<svg", "red", true)
+    assert m == 3 && b.spaces[2].name == "Space 3" && b.spaces[2].sign == "" && b.spaces[2].tint == ""
+}
+test "tabs find their space again, also when an older version has written them" {
+    let b = Tiny { data: "/x", html: "", claude: "" }
+    b.spaces = [Space { id: 1, name: "A \"q\"" }, Space { id: 4, name: "B", sign: "🚀", tint: "#1f9d6b" }]
+    b.space = 4
+    b.tabs = [Tab { id: 5, key: "aaaaaaaaaaaa", url: "https://a.example", space: 1 }, Tab { id: 6, key: "bbbbbbbbbbbb", url: "https://b.example", space: 4 }, Tab { id: 7, key: "cccccccccccc", url: "https://c.example" }]
+    b.active = 6
+    b.recent = [6, 5]
+    let k = read_spaces(b.spaces_to_keep())
+    assert k.all.len() == 2 && k.all[0].name == "A \"q\"" && k.all[1].sign == "🚀" && k.all[1].tint == "#1f9d6b" && k.shown == [(1u32, 4u32)] && k.last.contains("1 aaaaaaaaaaaa")
+    let rows = list_in(std.json.Value.parse(b.tabs_to_keep()) ?? std.json.Value.Null)
+    assert [k.place(v) for v in rows] == [1u32, 4, 0]
+    let old = list_in(std.json.Value.parse("[{\"key\":\"aaaaaaaaaaaa\"},{\"key\":\"bbbbbbbbbbbb\"},{\"key\":\"cccccccccccc\"},{\"key\":\"new\"},{\"key\":\"x\",\"space\":77}]") ?? std.json.Value.Null)
+    assert [k.place(v) for v in old] == [1u32, 4, 0, 0, 0]
+    for no in ["", "[]", "{", "{\"spaces\":7}", "{\"spaces\":[{\"id\":0,\"name\":\"x\"},{\"id\":3}],\"has\":[1],\"shown\":{}}"] { assert read_spaces(no).all.is_empty() }
+}
+test "without any, nothing is said or kept of them" {
+    let b = Tiny { data: "/x", html: "", claude: "" }
+    b.tabs = [Tab { id: 5, key: "aaaaaaaaaaaa", url: "https://a.example" }]
+    assert b.spaces_told() == "" && b.spaces_to_keep() == "" && b.others_told() == "" && !b.tabs_to_keep().contains("space")
+}
