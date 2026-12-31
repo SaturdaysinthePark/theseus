@@ -97,8 +97,9 @@ fn Tiny.wear(mut b: Tiny, id: u32) needs { Web, std.sys.Fs, std.sys.Env } {
     say("{\"do\":\"icon!\",\"v\":\"\"}")
     say("{\"do\":\"badge\",\"v\":\"\"}")
     b.scripted = "-"
+    for i in 0..b.desks.len() { b.desks[i].scripted = "-" }
     b.dress()
-    for h in [l.1.clone() for l in b.site_looks] { for t in b.tabs { let at = host_of(t.url).split(":")[0].clone(); if at == h || at.ends_with(".$h") { say("{\"do\":\"js\",\"id\":${t.id},\"v\":${quoted(b.look_script(h))}}") } } }
+    for h in [l.1.clone() for l in b.site_looks] { for t in b.every_tab() { let at = host_of(t.url).split(":")[0].clone(); if at == h || at.ends_with(".$h") { say("{\"do\":\"js\",\"id\":${t.id},\"v\":${quoted(b.look_script(h))}}") } } }
     let front = b.active
     for a in s.apps { if b.room_at(a).is_some() && b.app_tab(a).is_none() { b.open_app(a) } }
     if front != 0 && b.at(front).is_some() && b.active != front { b.show_tab(front) }

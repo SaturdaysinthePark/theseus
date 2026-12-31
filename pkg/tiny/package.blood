@@ -3,7 +3,7 @@ Package {
     name: "tiny"
     entry: "tiny.main"
     ffi: Ffi {
-        symbols: ["tiny_start", "tiny_wait", "tiny_glass", "tiny_do", "tiny_take", "tiny_compile", "tiny_ended"]
+        symbols: ["tiny_start", "tiny_wait", "tiny_glass", "tiny_do", "tiny_take", "tiny_turn", "tiny_compile", "tiny_ended"]
         macos: Link { c_sources: ["web.m"], c_flags: ["-fobjc-arc", "-Oz"], frameworks: ["AppKit", "WebKit", "UserNotifications", "PDFKit", "Security", "LocalAuthentication", "UniformTypeIdentifiers", "Carbon", "IOKit", "Vision", "Quartz", "QuartzCore", "QuickLookThumbnailing"], libs: ["sqlite3"] }
     }
 }

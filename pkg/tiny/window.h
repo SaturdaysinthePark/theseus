@@ -1,5 +1,6 @@
 // The app, its one window, the glass behind it, and the wait for whatever happens next. All else is drawn by the web view that fills the window.
 static BOOL leaving, commandsIn; static dispatch_source_t commandsFrom; static NSView *glassy, *frosty, *ground_;
+static NSInteger deskWith(NSWindow *w); static void deskSeen(void); static void frameSoon(void); static void forEvent(NSEvent *e, void (NS_NOESCAPE ^f)(void));
 @interface TinyApp : NSObject <NSApplicationDelegate, NSWindowDelegate> @end
 @implementation TinyApp
 // Blood ends the program itself, once all is kept. So the Mac is told no, and the wait ends.
@@ -9,7 +10,15 @@ static BOOL leaving, commandsIn; static dispatch_source_t commandsFrom; static N
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)a hasVisibleWindows:(BOOL)f { return YES; }
 // Our toolbar is empty and only there for the place of the three buttons. In full screen the Mac would lay it over the page as a grey strip.
 - (NSApplicationPresentationOptions)window:(NSWindow *)w willUseFullScreenPresentationOptions:(NSApplicationPresentationOptions)o { return o | NSApplicationPresentationAutoHideToolbar | NSApplicationPresentationAutoHideMenuBar; }
-- (BOOL)windowShouldClose:(NSWindow *)w { if (mayQuit()) [self go]; return NO; }
+// With the last window the browser ends. Another one is closed by Blood, which has its tabs.
+- (BOOL)windowShouldClose:(NSWindow *)w { if (oneDesk()) { if (mayQuit()) [self go]; } else atDesk(deskWith(w), ^{ tell(@{ @"k": @"closewin" }); }); return NO; }
+- (void)windowDidMove:(NSNotification *)n { atDesk(deskWith(n.object), ^{ frameSoon(); }); }
+- (void)windowDidResize:(NSNotification *)n { [self windowDidMove:n]; }
+- (void)windowDidMiniaturize:(NSNotification *)n { [self windowDidMove:n]; }
+- (void)windowDidDeminiaturize:(NSNotification *)n { [self windowDidMove:n]; }
+- (void)windowDidEnterFullScreen:(NSNotification *)n { [self windowDidMove:n]; }
+- (void)windowDidExitFullScreen:(NSNotification *)n { [self windowDidMove:n]; }
+- (void)windowDidBecomeKey:(NSNotification *)n { atDesk(deskWith(n.object), ^{ deskSeen(); }); }
 @end
 static TinyApp *app_;
 static NSMenu *menuIn(NSMenu *bar, NSString *t) { NSMenuItem *i = [NSMenuItem new]; i.submenu = [[NSMenu alloc] initWithTitle:t]; [bar addItem:i]; return i.submenu; }
@@ -21,8 +30,10 @@ static void firstMenus(void) {
     put_(e, @"Undo", @selector(undo:), @"z", C); put_(e, @"Redo", @selector(redo:), @"z", C | S); [e addItem:NSMenuItem.separatorItem]; put_(e, @"Cut", @selector(cut:), @"x", C); put_(e, @"Copy", @selector(copy:), @"c", C); put_(e, @"Paste", @selector(paste:), @"v", C); put_(e, @"Select All", @selector(selectAll:), @"a", C);
     put_(v, @"Enter Full Screen", @selector(toggleFullScreen:), @"f", C | NSEventModifierFlagControl); put_(w, @"Minimize", @selector(performMiniaturize:), @"m", C); put_(w, @"Zoom", @selector(performZoom:), @"", 0); put_(w, @"Close", @selector(performClose:), @"w", C); NSApp.mainMenu = bar; NSApp.windowsMenu = w;
 }
-static void openWindow(void) {
+static void startApp(void) {
     [NSApplication sharedApplication]; NSWindow.allowsAutomaticWindowTabbing = NO; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular]; app_ = [TinyApp new]; NSApp.delegate = app_; firstMenus(); [NSApp finishLaunching];
+}
+static void openWindow(void) {
     NSRect r = NSMakeRect(0, 0, 1360, 880); NSWindow *w = [[NSWindow alloc] initWithContentRect:r styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
     w.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary; w.titlebarAppearsTransparent = YES; w.titleVisibility = NSWindowTitleHidden; NSToolbar *t = [[NSToolbar alloc] initWithIdentifier:@"theseus"]; t.displayMode = NSToolbarDisplayModeIconOnly; w.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone; w.toolbarStyle = NSWindowToolbarStyleUnified; w.toolbar = t; [w setContentSize:r.size];
     w.contentMinSize = NSMakeSize(720, 480); w.acceptsMouseMovedEvents = YES; w.releasedWhenClosed = NO; w.title = @"Theseus"; w.opaque = NO; w.backgroundColor = NSColor.clearColor; w.delegate = app_; [w center]; NSView *root = [[NSView alloc] initWithFrame:r]; root.wantsLayer = YES; w.contentView = root;
@@ -41,6 +52,6 @@ void tiny_glass(double much, double frost, int clear, int dark) { @autoreleasepo
 int tiny_wait(long ms, int hears) {
     if (hears && !commandsFrom) { commandsFrom = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, 0, 0, dispatch_get_main_queue()); dispatch_source_set_event_handler(commandsFrom, ^{ if (commandsIn) return; commandsIn = YES; dispatch_suspend(commandsFrom); wakeUp(); }); dispatch_resume(commandsFrom); } else if (commandsIn) { commandsIn = NO; dispatch_resume(commandsFrom); }
     NSDate *till = [NSDate dateWithTimeIntervalSinceNow:ms / 1000.]; for (;;) @autoreleasepool {
-        BOOL some = news.count || commandsIn || leaving; NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:some ? NSDate.distantPast : till inMode:NSDefaultRunLoopMode dequeue:YES]; if (e && e.type != NSEventTypeApplicationDefined) { [NSApp sendEvent:e]; [NSApp updateWindows]; }
+        BOOL some = news.count || commandsIn || leaving; NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:some ? NSDate.distantPast : till inMode:NSDefaultRunLoopMode dequeue:YES]; if (e && e.type != NSEventTypeApplicationDefined) { forEvent(e, ^{ [NSApp sendEvent:e]; }); [NSApp updateWindows]; }
         some = news.count || commandsIn || leaving; if (some || till.timeIntervalSinceNow <= 0) return (news.count ? 1 : 0) | (commandsIn ? 2 : 0) | (leaving ? 4 : 0); }
 }

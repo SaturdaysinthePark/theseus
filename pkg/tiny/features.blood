@@ -58,14 +58,14 @@ fn Change.may(c: Change) -> str {
 /// What the window needs to know for a page of a feature's own: where it lies, and what it may do.
 fn Change.reach(c: Change, data: str) -> str { "${if c.room == "" { "" } else { "\"room\":{\"place\":${quoted(c.room)},\"kept\":${if (try std.json.Value.parse(c.kept)).is_ok() { c.kept.clone() } else { "{}" }}}," }}\"dir\":${quoted("$data/changes/${c.id}")},\"may\":[${std.text.join([quoted(x) for x in c.can], ",")}],\"live\":[${std.text.join([quoted(x) for x in c.live], ",")}],\"packages\":[${std.text.join([quoted(x) for x in c.packages], ",")}]" }
 
-fn Tiny.reply(b: Tiny, n: u32, ok: bool, v: str) needs { Web } {
-    if n < ROOM_CALLS { return face_js("__reply($n,$ok,$v)") }
+fn Tiny.reply(mut b: Tiny, n: u32, ok: bool, v: str) needs { Web } {
+    if n < ROOM_CALLS { if !b.shared.is_empty() { b.share_answer(n, ok, v) }; return face_js("__reply($n,$ok,$v)") }
     let c = b.room_calls.find_index({ c => c.n == n }) ?? return
     say("{\"do\":\"roomsay\",\"key\":${quoted(b.room_calls[c].key)},\"n\":${b.room_calls[c].own},\"ok\":$ok,\"v\":${quoted(v)}}")
 }
 
 /// A feature asks for something. It must be the one it says it is, and may only have what it was allowed.
-fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env, std.sys.Random } {
+fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } {
     let (id, n) = (number_of(q, "f"), number_of(q, "n"))
     let i = b.changes.find_index({ c => c.id == id && !c.off && c.token != "" && c.token == text_of(q, "t") }) ?? { return b.reply(n, false, quoted("This feature isn’t on.")) }
     let v = text_of(q, "v")
@@ -81,18 +81,26 @@ fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env
             if !gone.is_empty() { all = whole_of([p.clone() for p in parts_of(all) if !gone.contains(p.0)]) }
             if all.len() > 9_000_000 { return b.reply(n, false, quoted("That is too much to remember.")) }
             b.changes[i].kept = all.clone()
-            write_memory(b.memory_at(i), all, news, gone)
+            write_memory(b.memory_at(i), all, news.clone(), gone.clone())
+            b.tell_kept(i, [p.clone() for p in parts_of(v) if news.contains(p.0)], gone)
             b.reply(n, true, "true")
         }
         "keys" => {
             if !(v.contains("cmd+") || v.contains("ctrl+") || v.contains("alt+")) { return b.reply(n, false, quoted("A shortcut needs cmd, ctrl or alt.")) }
-            b.keys.push(Key { feature: id, combo: v })
+            b.keys.push(Key { feature: id, combo: v.clone() })
+            if n >= ROOM_CALLS && b.is_outside(id) { let at = b.desk; for w in b.all_desks() { if w != at { b.turn_to(w); b.keys.push(Key { feature: id, combo: v.clone() }); b.keys_told() } }; b.turn_to(at) }
             say("{\"do\":\"keys\",\"v\":[${std.text.join([quoted(k.combo) for k in b.keys], ",")}]}")
             b.reply(n, true, "true")
         }
         // A small note with one button, that goes by itself. It never takes the place of a question.
         "offer" => say("{\"do\":\"note\",\"soft\":true,\"tag\":\"$n\",\"title\":${quoted(text_of(q, "title"))},\"text\":${quoted(text_of(q, "text"))},\"yes\":${quoted(if text_of(q, "yes") == "" { "OK" } else { text_of(q, "yes") })}}")
-        "command" => { b.commands.push(Command { feature: id, name: v, about: text_of(q, "about") }); b.reply(n, true, "true") }
+        // The clock of a feature rang.
+        "clock" | "tick" => {
+            if !v.starts_with("$id:") || v.len() > 60 { return b.reply(n, false, quoted("That is no clock.")) }
+            if text_of(q, "what") == "clock" { if b.clocks.len() < 2000 { b.clocks.push(v) } } else { b.ring(id, v) }
+            b.reply(n, true, "true")
+        }
+        "command" => { b.commands.push(Command { feature: id, name: v.clone(), about: text_of(q, "about") }); if n >= ROOM_CALLS && b.is_outside(id) { let k = b.commands.len() - 1; let c = b.commands[k].about.clone(); for d in 0..b.desks.len() { b.desks[d].commands.push(Command { feature: id, name: v.clone(), about: c.clone() }) } }; b.reply(n, true, "true") }
         "menu" => {
             b.lines.push(Line { feature: id, line: number_of(q, "line"), label: text_of(q, "label"), on: text_of(q, "on") })
             say("{\"do\":\"menus\",\"v\":[${std.text.join([("{\"n\":${l.line},\"label\":${quoted(l.label)},\"on\":${quoted(l.on)}}") for l in b.lines], ",")}]}")
@@ -124,6 +132,7 @@ fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env
             let p = text_of(q, "program")
             for w in list_in(q.get("args") ?? std.json.Value.Null) { if !is_plain_word(w.as_str() ?? "") { return b.reply(n, false, quoted("$p can’t be used with ${w.as_str() ?? ""}.")) } }
             if !b.changes[i].programs.any({ x => x == p }) || !is_program(p) { return b.reply(n, false, quoted("$p isn’t in \"programs\" of change.json.")) }
+            if n < ROOM_CALLS && b.done_already(id, "run $p ${(q.get("args") ?? std.json.Value.Null).encode()}", n) { return }
             b.run(move Run { feature: id, n, program: p, args: (q.get("args") ?? std.json.Value.Null).encode() })
         }
         // Without a click of the person, and only by a feature that was allowed to.
@@ -133,6 +142,9 @@ fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env
             let what = text_of(q, "what")
             let needs_ = match what { "popout" => "windows", "copy" => "clipboard", _ => what }.clone()
             if !b.changes[i].can.contains(needs_) { return b.reply(n, false, quoted("\"$needs_\" isn’t in \"can\" of change.json.")) }
+            // By itself, a second window adds nothing to what stands outside of them, and says nothing twice.
+            if !b.by_hand && !b.is_first() && what is "menubar" | "popout" { return b.reply(n, true, "true") }
+            if n < ROOM_CALLS && what is "claude" | "notify" && b.done_already(id, "$what ${(q.get("d") ?? std.json.Value.Null).encode()} $v ${text_of(q, "text")}", n) { return }
             if what == "claude" { return b.help_with(n, v, text_of(q, "text")) }
             if what != "capture" && is_on(q.get("d") ?? std.json.Value.Null, "applet") && b.changes[i].applet == "" { return b.reply(n, false, quoted("There is no applet.html.")) }
             let d = (q.get("d") ?? std.json.Value.Null).encode()
@@ -159,7 +171,7 @@ fn Tiny.api(mut b: Tiny, q: std.json.Value) needs { Web, std.sys.Fs, std.sys.Env
             if !can.contains(needs_) { return b.reply(n, false, quoted("\"$needs_\" isn’t in \"can\" of change.json.")) }
             say("{\"do\":\"$what\",\"tag\":\"$n\",\"key\":${quoted("$id:$v")},\"name\":${quoted(b.changes[i].name)},\"dir\":${quoted("${b.data}/changes/$id")},\"v\":${quoted(v)},\"d\":${(q.get("d") ?? std.json.Value.Null).encode()}}")
         }
-        "save" => say("{\"do\":\"save\",\"tag\":\"$n\",\"name\":${quoted(text_of(q, "name"))},\"v\":${quoted(v)},\"base64\":${is_on(q, "base64")}}")
+        "save" => { if n < ROOM_CALLS && b.done_already(id, "save ${text_of(q, "name")} ${v.len()} $v", n) { return }; say("{\"do\":\"save\",\"tag\":\"$n\",\"name\":${quoted(text_of(q, "name"))},\"v\":${quoted(v)},\"base64\":${is_on(q, "base64")}}") }
         // Features among themselves. One with live programs is never reached: what comes from outside must not type into it.
         "features" | "launch" | "switch" | "act" | "share" => {
             if !b.changes[i].can.contains("features") { return b.reply(n, false, quoted("\"features\" isn’t in \"can\" of change.json.")) }
@@ -299,23 +311,10 @@ fn Tiny.visited(mut b: Tiny, url: str, title: str) needs { std.sys.Clock } {
 
 /// The tabs, for the next time.
 fn Tiny.keep_tabs(mut b: Tiny) needs { std.sys.Fs, std.sys.Random } {
-    let now = "[${std.text.join([("{\"key\":\"${t.key}\",\"url\":${quoted(t.url)},\"title\":${quoted(t.title)},\"muted\":${t.muted},\"named\":${quoted(t.named)},\"front\":${t.id == b.active}}") for t in b.tabs if t.url != "" && !t.private && !t.peek && !t.url.starts_with("webkit-extension:")], ",")}]"
-    if now == b.kept_tabs { return }
-    if keep_sealed(b.data, b.seal, "tabs", now) { b.kept_tabs = now } else { b.unsaved = true }
-}
-/// Tabs from the last time come back asleep: a page is only loaded once somebody looks at it.
-fn Tiny.bring_back(mut b: Tiny) needs { Web, std.sys.Fs, std.sys.Random } {
-    let all = std.json.Value.parse(read_sealed(b.data, b.seal, "tabs", "tabs.json")) ?? std.json.Value.Null
-    let front = 0u32
-    for i in 0..all.len() {
-        let v = all.at_view(i) ?? continue
-        let id = b.next
-        b.next += 1
-        b.tabs.push(Tab { id, key: text_of(v, "key"), url: text_of(v, "url"), title: text_of(v, "title"), loading: false, asleep: true, muted: is_on(v, "muted"), icon: b.icons.get_cloned(host_of(text_of(v, "url"))) ?? "", named: text_of(v, "named") })
-        if is_on(v, "muted") { say("{\"do\":\"mute\",\"id\":$id,\"on\":true}") }
-        if is_on(v, "front") { front = id }
-    }
-    if front != 0 { b.show_tab(front) }
+    let now = b.tabs_to_keep()
+    if now != b.kept_tabs { if keep_sealed(b.data, b.seal, "tabs", now) { b.kept_tabs = now } else { b.unsaved = true } }
+    let stand = b.windows_to_keep()
+    if stand != b.kept_windows && keep_sealed(b.data, b.seal, "windows", stand) { b.kept_windows = stand }
 }
 fn Tiny.move_tab(mut b: Tiny, id: u32, before: u32) {
     let i = b.at(id) ?? return

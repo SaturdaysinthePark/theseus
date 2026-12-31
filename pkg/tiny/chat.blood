@@ -127,7 +127,7 @@ fn Tiny.decided(mut b: Tiny, id: u32, answer: str) needs { Web, std.sys.Process,
             for q in 1..std.num.min(jobs.len(), 8) {
                 let x = jobs.at_view(q) ?? continue
                 let nid = b.fresh()
-                b.threads[k].log.insert(at + q, Note { id: nid, kind: "job", name: text_of(x, "name"), text: text_of(x, "brief"), wait: true, mode: x.encode() }) catch { _ => {} }
+                b.threads[k].log.insert(at + q, Note { id: nid, kind: "job", desk: b.desk, name: text_of(x, "name"), text: text_of(x, "brief"), wait: true, mode: x.encode() }) catch { _ => {} }
             }
             b.threads[k].log[at].kind = "job"
             if jobs.at_view(0) is .Some(x) { let _ = message; b.build(id, x.clone()) }

@@ -125,7 +125,7 @@ fn Tiny.ask_forget(mut b: Tiny, v: str, hours: f64) -> str needs { Web, std.sys.
     for l in lines { let u = text_of(std.json.Value.parse(l) ?? std.json.Value.Null, "url"); if !pages.contains(u) { pages.push(u) }; if pages.len() > 400 { break } }
     let n = pages.len()
     let shown = std.text.join([("${pages[i][0..pages[i].floor_char_boundary(std.num.min(pages[i].len(), 90))]}") for i in 0..std.num.min(n, 4)], "\n")
-    let open = b.tabs.any({ t => !t.private && pages.contains(t.url) })
+    let open = b.every_tab().any({ t => !t.private && pages.contains(t.url) })
     b.forgetting = lines
     b.forget_for = b.thread
     say("{\"do\":\"forgetting\",\"title\":${quoted(if n == 1 { "Remove this page from your history?" } else if n > 400 { "Remove more than 400 pages from your history?" } else { "Remove $n pages from your history?" })},\"v\":${quoted("$shown${if n > 4 { "\nand more" } else { "" }}\n\nWhat Theseus remembers of ${if n == 1 { "what it said" } else { "what they said" }} goes too. This can’t be undone.${if open { if n == 1 { " It’s still open in a tab, and is noted again if it loads there." } else { " One that is still open in a tab is noted again if it loads there." } } else { "" }}")}}")

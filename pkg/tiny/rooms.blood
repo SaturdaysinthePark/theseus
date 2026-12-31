@@ -70,7 +70,7 @@ fn Tiny.room_to(mut b: Tiny, id: u32, to: str) needs { Web, std.sys.Fs, std.sys.
     room_keys(id)
 }
 /// What rooms ask for is counted from here, so that an answer finds its way back to the right one.
-const ROOM_CALLS: u32 = 2_000_000
+const ROOM_CALLS: u32 = 2_000_000_000
 struct RoomCall { n: u32, key: str, own: u32 }
 struct RoomTime { feature: u32, key: str, minutes: u64, next: u64 }
 
@@ -101,7 +101,9 @@ fn Tiny.rooms_up(mut b: Tiny) needs { Web } {
     b.room_times.retain({ t => b.changes.any({ c => c.id == t.feature && !c.off }) })
     // A tab of an app that isn't there any longer goes as well.
     for g in [app_in(t.url) for t in b.tabs if app_in(t.url) != 0 && app_in(t.url) != SETTINGS_TAB] { if b.room_at(g).is_none() { b.untab(g) } }
-    for c in b.changes { if !c.off && c.room != "" { let at = b.stands(c); let told = b.docked(c.id); if (at is "window" | "corner" | "desktop" | "menubar" | "over") && !told.ends_with("-") && (at != "window" || told != "") { b.show_room(c.id, false) } else if c.awake { say("{\"do\":\"roomup\",\"key\":\"${c.id}:pane\",${c.reach(b.data)},\"d\":{}}") } } }
+    // Those outside belong to no window, so only the oldest one opens them.
+    let first = b.all_desks()[0] == b.desk
+    for c in b.changes { if !c.off && c.room != "" { let at = b.stands(c); let told = b.docked(c.id); if !first && (at is "window" | "corner" | "desktop" | "menubar") { continue }; if (at is "window" | "corner" | "desktop" | "menubar" | "over") && !told.ends_with("-") && (at != "window" || told != "") { b.show_room(c.id, false) } else if c.awake { say("{\"do\":\"roomup\",\"key\":\"${c.id}:pane\",${c.reach(b.data)},\"d\":{}}") } } }
 }
 fn Tiny.show_room(mut b: Tiny, id: u32, fresh: bool) needs { Web } {
     let i = b.room_at(id) ?? return
@@ -124,6 +126,7 @@ fn Tiny.from_room(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Fs, std.s
     let (id, _) = feature_and(key)
     let i = b.room_at(id) ?? return
     let v = std.json.Value.parse(text_of(e, "v")) ?? return
+    b.by_hand = is_on(e, "hand")
     b.room_nr += 1
     let n = b.room_nr
     if b.room_calls.len() > 400 { let _ = try b.room_calls.remove(0) }
@@ -138,7 +141,7 @@ fn Tiny.from_room(mut b: Tiny, e: std.json.Value) needs { Web, std.sys.Fs, std.s
         // What became of a button that another feature wanted pressed.
         "pressed" => { let to = number_of(v, "to"); b.reply(n, true, "true"); if is_on(v, "ok") { b.reply(to, true, "true") } else { b.reply(to, false, quoted("“${b.changes[i].name}” has no command or button of that name. It has: ${text_of(v, "has")}")) } }
         "size" => { b.changes[i].room_h = std.num.max(40, std.num.min(number_of(v, "height"), 700)); if b.stands(b.changes[i].clone()) is "window" | "corner" { say("{\"do\":\"popout\",\"key\":\"$id:pane\",\"name\":\"\",${b.changes[i].reach(b.data)},\"d\":{\"only\":\"size\",\"height\":${b.changes[i].room_h}}}") }; b.reply(n, true, "true") }
-        "every" => { let minutes = std.num.max(1, number_of(v, "minutes")).to_u64(); b.room_times.push(RoomTime { feature: id, key: text_of(v, "v"), minutes, next: std.sys.Clock.now() + minutes * 60_000_000_000 }); b.reply(n, true, "true") }
+        "every" => { let minutes = std.num.max(1, number_of(v, "minutes")).to_u64(); b.room_times.retain({ t => t.feature != id || t.key != text_of(v, "v") }); b.room_times.push(RoomTime { feature: id, key: text_of(v, "v"), minutes, next: std.sys.Clock.now() + minutes * 60_000_000_000 }); b.reply(n, true, "true") }
         "page" => if b.changes[i].can.contains("page") { b.reply(n, true, b.page_told()) } else { b.reply(n, false, quoted("\"page\" isn’t in \"can\" of change.json.")) }
         "pagetext" => {
             if !b.changes[i].can.contains("pagetext") { return b.reply(n, false, quoted("\"pagetext\" isn’t in \"can\" of change.json.")) }
