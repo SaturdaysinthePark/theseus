@@ -75,6 +75,9 @@ fn list_of(v: std.json.Value, key: str) -> Vec<u32> {
 /// What was decided. Words that are no JSON are taken as an answer.
 fn Tiny.decided(mut b: Tiny, id: u32, answer: str) needs { Web, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env } {
     let i = b.job_at(id) ?? return
+    // A small model may answer in signs that were meant for the browser, and get them wrong. Nobody should have to read those.
+    let raw = answer.trim().starts_with("{") || answer.trim().starts_with("```")
+    if raw && object_in(answer).is_none() { return b.end_job(id, "The model answered in a way that I can’t use. Try once more, or choose a larger model in Settings, under Models.") }
     let v = object_in(answer) ?? { return b.end_job(id, if answer.trim() == "" { "I have no answer to that. Say it once more?" } else { answer.trim() }) }
     let text = text_of(v, "text")
     if text_of(v, "title") != "" { b.title(b.jobs[i].thread, text_of(v, "title")) }

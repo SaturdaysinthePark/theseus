@@ -16,7 +16,7 @@ fn use_thing(kind: str, n: u32, text: str, enter: bool) -> str {
     "const e=globalThis.__els?.[$n];if(!e||!e.isConnected)return 'gone';const r=e.getBoundingClientRect(),at={bubbles:true,cancelable:true,composed:true,view:e.ownerDocument.defaultView,clientX:r.x+r.width/2,clientY:r.y+r.height/2,button:0},fire=(t,C=MouseEvent)=>e.dispatchEvent(new C(t,at));const press=()=>{fire('pointerdown',PointerEvent);fire('mousedown');e.focus?.();fire('pointerup',PointerEvent);fire('mouseup');e.click()};const kind=${quoted(kind)},text=${quoted(text)};if(kind==='click')press();else if(kind==='choose'){const o=[...(e.options||[])].find(o=>o.text.trim()===text);if(!o)return 'no such choice';e.value=o.value;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))}else{press();if(e.isContentEditable){const d=e.ownerDocument;d.getSelection().selectAllChildren(e);d.execCommand('insertText',false,text)}else{const set=Object.getOwnPropertyDescriptor(e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set;set.call(e,text);e.dispatchEvent(new InputEvent('input',{bubbles:true,composed:true,data:text,inputType:'insertText'}));e.dispatchEvent(new Event('change',{bubbles:true}))}if($enter){const k={key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true,composed:true};const go=e.dispatchEvent(new KeyboardEvent('keydown',k));e.dispatchEvent(new KeyboardEvent('keyup',k));if(go&&e.form)e.form.requestSubmit()}}return 'ok'"
 }
 
-fn Tiny.drive(mut b: Tiny, id: u32, goal: str) needs { Web, std.sys.Clock } {
+fn Tiny.drive(mut b: Tiny, id: u32, goal: str) needs { Web, std.sys.Process, std.sys.Clock, std.sys.Fs } {
     let i = b.job_at(id) ?? return
     b.jobs[i].kind = .Drive
     b.jobs[i].goal = goal.clone()
@@ -24,6 +24,9 @@ fn Tiny.drive(mut b: Tiny, id: u32, goal: str) needs { Web, std.sys.Clock } {
     // The page they had in front when they asked, not where they went meanwhile.
     b.jobs[i].view = b.page_of(i)
     if b.thread_at(b.jobs[i].thread) is .Some(k) { for n in 0..b.threads[k].log.len() { if b.threads[k].log[n].id == b.jobs[i].note { b.threads[k].log[n].kind = "act"; b.threads[k].log[n].name = "Doing it"; b.threads[k].log[n].page = true } } }
+    // Settings, a small app or an empty window have no page, and nothing there would ever answer.
+    let there = if b.at(b.jobs[i].view) is .Some(t) { b.tabs[t].url.starts_with("http") || b.tabs[t].url.starts_with("file") } else { false }
+    if !there { return b.end_job(id, "There’s no web page in front that I could use. Open the one you mean, then ask me again.") }
     b.edit(id, "Looking at the page")
     b.look_again(id, "", 200)
 }
@@ -35,11 +38,11 @@ fn Tiny.look_again(mut b: Tiny, id: u32, trouble: str, ms: u64) needs { std.sys.
     b.jobs[i].look_at = std.sys.Clock.now() + ms * 1_000_000
     b.jobs[i].due = b.jobs[i].look_at + 20_000_000_000
 }
-fn Tiny.maybe_look(mut b: Tiny, id: u32) needs { Web, std.sys.Clock } {
+fn Tiny.maybe_look(mut b: Tiny, id: u32) needs { Web, std.sys.Process, std.sys.Clock, std.sys.Fs } {
     let i = b.job_at(id) ?? return
     let now = std.sys.Clock.now()
     if now < b.jobs[i].look_at { return }
-    let t = b.at(b.jobs[i].view) ?? return
+    let t = b.at(b.jobs[i].view) ?? { return b.end_job(id, "That tab was closed, so I stopped.") }
     if b.tabs[t].loading && now < b.jobs[i].look_at + 8_000_000_000 { return }
     if b.jobs[i].resume { b.jobs[i].resume = false; return b.each_on(id) }
     b.jobs[i].stage = .Reading
