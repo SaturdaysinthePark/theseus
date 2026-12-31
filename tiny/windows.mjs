@@ -9,7 +9,7 @@ const ALL = `news ads ours pages store worlds under tasks bars pops panels outsi
   toSign setupTrouble jobsOn sureToQuit popNr said_ fell quiet_ leaving presses spent told_ lastOut lastOutHost waits waitNr asked_ mended lastShield mine_ fillsMine askedMine mineOthers pretended models onlyHere peeks
   lastPop popNext asleep noteAway noteTold noteAt noteSpan held firstNames never keepsPasswords vaultList moved planKept planTry planWaits pressed_ opened_ popsStopped popsFree popHosts popLet popSigns popsOf actsKey
   lastPull pulledFiles looked hots hotNr handView overMouse lightsOff waits_ snap lacks fetching remembers shields shieldTurn adLinks dressed siteSet siteFile autoUsual stopped updatesOn previewsOn updBusy updNew
-  updStaged updState updSaid updClock updNews commandsIn commandsFrom app_ windowMade alphaSet policySet frontWas spacesOn desks deskNow
+  updStaged updState updSaid updClock commandsIn commandsFrom app_ windowMade alphaSet policySet frontWas spacesOn desks deskNow
   requests_ hearing tellsMoves ownMoves carriedOn heldByTest placingFloats droppedAt spots spotsGone pullPic pullOf pullSmall pullOver pullFront pullWait rollsOn jelly jellyBy jellyRuns jellyMost jellyTurns`.split(/\s+/);
 const kept = new Set; for (const f of readdirSync(from).filter(f => /\.(m|h)$/.test(f))) for (let l of text(f).split('\n')) {
   if (/^\s/.test(l)) continue; l = l.replace(/@?"(\\.|[^"\\])*"/g, '""').replace(/\/\/.*/, ''); let deep = 0, top = ''; for (const c of l) { if (c === '{') deep++; if (!deep) top += c; if (c === '}') deep--; }

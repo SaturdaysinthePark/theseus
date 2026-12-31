@@ -289,7 +289,7 @@ static void run(NSString *tag, NSString *path, NSArray *args, BOOL free) {
     NSError *e = nil; if ([k launchAndReturnError:&e]) tasks[tag] = k; else tell(@{ @"k": @"ran", @"tag": tag, @"code": @(-1) });
 }
 static void load(WKWebView *w, NSURL *u, NSNumber *id);
-static void updCheck(BOOL asked); static void updNews_(void); static BOOL trying(void); static BOOL can(id o, NSString *s); static BOOL askYes(id o, NSString *s);
+static void updCheck(BOOL asked); static BOOL trying(void); static BOOL can(id o, NSString *s); static BOOL askYes(id o, NSString *s);
 static BOOL secret;
 static WKWebView *makeWith(NSInteger id, WKWebViewConfiguration *g);
 // What runs in pages is registered twice: for ordinary tabs, and for private ones. An extension puts its scripts where the tabs that it may be in have theirs,
