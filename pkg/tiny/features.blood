@@ -321,6 +321,8 @@ fn Tiny.visited(mut b: Tiny, url: str, title: str) needs { std.sys.Clock } {
 
 /// The tabs, for the next time.
 fn Tiny.keep_tabs(mut b: Tiny) needs { std.sys.Fs, std.sys.Random } {
+    let own = b.spaces_to_keep()
+    if own != b.kept_spaces { if keep_sealed(b.data, b.seal, "spaces", own) { b.kept_spaces = own } else { b.unsaved = true } }
     let now = b.tabs_to_keep()
     if now != b.kept_tabs { if keep_sealed(b.data, b.seal, "tabs", now) { b.kept_tabs = now } else { b.unsaved = true } }
     let stand = b.windows_to_keep()

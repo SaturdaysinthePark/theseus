@@ -42,19 +42,19 @@ fn Tiny.app_in_front(b: Tiny) -> bool { if b.at(b.active) is .Some(i) { app_in(b
 /// Opens the settings, or turns to them, at one of their pages.
 fn Tiny.open_settings(mut b: Tiny, part: str) needs { Web } {
     let url = "theseus://settings${if part == "" || part.len() > 40 || part.contains("\"") || part.contains("/") { "" } else { "/$part" }}"
-    if b.app_tab(SETTINGS_TAB) is .Some(i) { if part != "" { b.tabs[i].url = url }; let t = b.tabs[i].id; if t != b.active { b.show_tab(t) }; return }
+    if b.app_tab(SETTINGS_TAB) is .Some(i) { if part != "" { b.tabs[i].url = url }; b.tabs[i].space = b.space; let t = b.tabs[i].id; if t != b.active { b.show_tab(t) }; return }
     let t = b.next
     b.next += 1
-    b.tabs.push(Tab { id: t, key: "settings", url, title: "Settings", loading: false })
+    b.tabs.push(Tab { id: t, key: "settings", url, title: "Settings", loading: false, space: b.space })
     b.show_tab(t)
 }
 fn Tiny.open_app(mut b: Tiny, id: u32) needs { Web } {
     if id == SETTINGS_TAB { return b.open_settings("") }
     let c = b.room_at(id) ?? return
-    if b.app_tab(id) is .Some(i) { let t = b.tabs[i].id; b.show_tab(t); return }
+    if b.app_tab(id) is .Some(i) { b.tabs[i].space = b.space; let t = b.tabs[i].id; b.show_tab(t); return }
     let t = b.next
     b.next += 1
-    b.tabs.push(Tab { id: t, key: "app$id", url: "theseus://app/$id", title: b.changes[c].name.clone(), loading: false })
+    b.tabs.push(Tab { id: t, key: "app$id", url: "theseus://app/$id", title: b.changes[c].name.clone(), loading: false, space: b.space })
     b.show_tab(t)
 }
 /// Its tab goes, but what runs in it goes on.
@@ -63,7 +63,7 @@ fn Tiny.untab(mut b: Tiny, id: u32) needs { Web } {
     let t = b.tabs[i].id
     let _ = try b.tabs.remove(i)
     b.recent.retain({ r => r != t })
-    if b.active == t { b.show_tab(if b.tabs.is_empty() { 0 } else if !b.recent.is_empty() && b.at(b.recent[0]).is_some() { b.recent[0] } else { b.tabs[std.num.min(i, b.tabs.len() - 1)].id }) }
+    if b.active == t { b.show_tab(b.after_it(i)) }
 }
 /// It gets the keyboard once it stands there: only when the person asked for it, never when something was just built while they write.
 fn room_keys(id: u32) needs { Web } { say("{\"do\":\"roomkeys\",\"key\":\"$id:pane\"}") }

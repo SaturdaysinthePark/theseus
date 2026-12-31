@@ -1,6 +1,6 @@
 // Passwords of another browser. They come only when the person ticked them, and go from its file straight into the Mac's Keychain: never onto the disk,
 // to the interface, a feature or a model. Only how many there were is said. Nothing that is saved here already is ever changed.
-static NSArray<NSDictionary *> *extsIn(NSArray<NSString *> *homes); static void extOffer(NSString *name, NSArray<NSDictionary *> *all); static BOOL can_ext(void); static id parsed(NSData *b); static NSString *extCalled(NSString *at, NSDictionary *m, NSString *id);
+static NSArray<NSDictionary *> *extsIn(NSArray<NSString *> *homes); static void extOffer(NSString *name, NSArray<NSDictionary *> *all, BOOL alone); static BOOL can_ext(void); static id parsed(NSData *b); static NSString *extCalled(NSString *at, NSDictionary *m, NSString *id);
 static void showVault(void) { vaultList = vaultList ?: [TinyVault new]; prove_(@"see your saved passwords", ^{ [vaultList show]; }); }
 typedef struct { NSInteger here, same, other, shut, bare, refused, broken, sealed; } Moved;
 // The browser may have its file open and locked, so a copy is read, in a folder that only this person can open. What matters in it is still locked.

@@ -170,9 +170,9 @@ static void extPick(NSString *name, NSArray<NSDictionary *> *l) {
     [a beginSheetModalForWindow:window completionHandler:^(NSModalResponse r) { NSMutableArray *some = [NSMutableArray new]; for (NSUInteger i = 0; i < l.count; i++) if (ticks[i].state == NSControlStateValueOn) [some addObject:l[i]]; if (r == NSAlertFirstButtonReturn && some.count) extQueue(some, 0, [NSMutableArray new]); }];
 }
 // What is here already isn't offered, not even when it came by another name of its own, or from another store.
-static void extOffer(NSString *name, NSArray<NSDictionary *> *all) {
-    if (!can_ext() || !extCtl) return; NSMutableArray *l = [NSMutableArray new]; for (NSDictionary *e in all) if (!extOf(fullBlock(e[@"id"]) ? @"ubol" : plainId(e[@"id"])) && ![[extAll valueForKey:@"name"] containsObject:e[@"name"]]) [l addObject:e]; if (!l.count) return;
-    note(l.count == 1 ? [NSString stringWithFormat:@"Your extension from %@ can come too", name] : [NSString stringWithFormat:@"Your %lu extensions from %@ can come too", (unsigned long)l.count, name], l.count == 1 ? l[0][@"name"] : @"You pick which", @"Choose…", @"Not Now", 0, ^(BOOL yes) { if (yes) extPick(name, l); });
+static void extOffer(NSString *name, NSArray<NSDictionary *> *all, BOOL alone) {
+    if (!can_ext() || !extCtl) return; NSMutableArray *l = [NSMutableArray new]; for (NSDictionary *e in all) if (!extOf(fullBlock(e[@"id"]) ? @"ubol" : plainId(e[@"id"])) && ![[extAll valueForKey:@"name"] containsObject:e[@"name"]]) [l addObject:e]; 
+    if (l.count) extPick(name, l); else if (alone) note([NSString stringWithFormat:@"No new extensions from %@", name], @"They are here already, or don’t come from a store", @"", @"", 7, nil);
 }
 // Which extension the page of a store is about: {from, id}.
 static NSDictionary *extShop(NSURL *u) {

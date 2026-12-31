@@ -2,7 +2,7 @@
 // others lie in records of their own. So before anything is done for a window it is turned to: what is at hand is laid away, and its own is taken up.
 // Something new that is remembered goes into this list, or, when it is there for all windows, into the one in tiny/windows.mjs, which looks after it.
 #define OF_A_WINDOW \
-    X(window) X(views) X(front) X(place) X(placed) X(placedFor) X(placeFlat) X(besides) X(covered) X(onlySays) X(saysAt) X(faceUp) X(grabs) \
+    X(window) X(views) X(front) X(place) X(placed) X(placedFor) X(placeFlat) X(besides) X(covered) X(onlySays) X(boxAt) X(saysAt) X(faceUp) X(grabs) \
     X(appFront) X(appHere) X(appFrontAt) X(peeked) X(dim) X(pressed) X(lastHand) X(readTurn) X(lightsBy) X(glassy) X(frosty) X(ground_) \
     X(questions) X(clip) X(toast) X(toastThread) X(noted) X(notes) X(noteLater) X(noteOver) X(noteKey) X(offer) X(offeredAt) X(offeredTo) X(mineKind) X(filler) \
     X(applets) X(combos) X(lines) X(menuPlan) X(faceTurn) X(hushed) X(frameDue) X(frameWas) X(secretWin)
@@ -100,21 +100,52 @@ static void handOver(NSArray *ids, NSInteger to) {
     TinyDesk *t = desks[@(to)]; if (!t) return; noOffer(); for (NSNumber *nr in ids) { if (![nr isKindOfClass:NSNumber.class] || nr.integerValue <= FACE || nr.integerValue >= TRY) continue; WKWebView *w = views[nr]; if (front == nr.integerValue) front = 0;
         NSMutableArray *l = [NSMutableArray new]; for (NSDictionary *b in besides) if (![b[@"id"] isEqual:nr]) [l addObject:b]; besides = l.count ? l : nil; if (!w) continue; NSView *f = frameOf(w); f.hidden = YES; NSUInteger was = extPlace(nr); [views removeObjectForKey:nr]; t->views[nr] = w; extMoved(nr, was); [t->window.contentView addSubview:f positioned:NSWindowBelow relativeTo:t->views[@FACE]]; } arrange();
 }
-// What is pulled goes along outside of its window as well: a small card with its name.
-static NSPanel *pullCard; static void pullTo(void) { if (!pullCard.visible) return; NSPoint p = NSEvent.mouseLocation; [pullCard setFrameTopLeftPoint:NSMakePoint(p.x + 12, p.y - 10)]; }
-static void pullGone(void) { [pullCard orderOut:nil]; pullCard = nil; }
-static void pullShown(NSString *says) {
-    if (!says.length) return; if (pullCard) return pullTo(); NSTextField *t = [NSTextField labelWithString:says.length > 60 ? [[says substringToIndex:58] stringByAppendingString:@"…"] : says]; t.font = [NSFont systemFontOfSize:13]; t.lineBreakMode = NSLineBreakByTruncatingTail; CGFloat w = MIN(230, ceil(t.fittingSize.width)) + 28;
-    pullCard = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, w, 34) styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO]; pullCard.releasedWhenClosed = NO; pullCard.opaque = NO; pullCard.backgroundColor = NSColor.clearColor; pullCard.hasShadow = YES; pullCard.ignoresMouseEvents = YES; pullCard.level = NSFloatingWindowLevel; pullCard.appearance = window.appearance;
-    NSVisualEffectView *v = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, w, 34)]; v.material = NSVisualEffectMaterialPopover; v.state = NSVisualEffectStateActive; v.wantsLayer = YES; v.layer.cornerRadius = 9; v.layer.cornerCurve = kCACornerCurveContinuous; v.layer.masksToBounds = YES; t.frame = NSMakeRect(14, 8, w - 28, 18); [v addSubview:t]; pullCard.contentView = v; [pullCard orderFront:nil]; pullTo();
+// What is pulled goes along outside of its window as well, in front of all windows: its page as a small window, as that is what it would become. Over the
+// tabs of another window, where it would go in, it is a card with its name.
+static NSPanel *pullCard; static NSImage *pullPic; static NSInteger pullOf; static BOOL pullSmall;
+static void pullTo(void) { if (!pullCard) return; NSPoint p = NSEvent.mouseLocation; BOOL big = pullPic && !pullSmall; [pullCard setFrameTopLeftPoint:big ? NSMakePoint(p.x - 130, p.y + 14) : NSMakePoint(p.x + 12, p.y - 10)]; }
+// A window that a tab is held over for a moment comes to the front, so that where it would land is seen. One that is only passed stays where it is. From then on
+// the two may lie over each other, and which one the mouse is on is told by what is on top: the page that it came from can't know.
+static __weak NSWindow *pullOver, *pullFront; static NSTimer *pullWait; static const double PULL_REST = .35;
+static void pullCovers(BOOL on) { inFace(on ? @"__covered(true)" : @"__covered(false)"); }
+static void pullRests(NSWindow *on) {
+    if (on == pullOver) return; pullOver = on; [pullWait invalidate]; pullWait = nil; if (!on || on == pullFront) return; NSInteger from = deskNow; __weak NSWindow *to = on;
+    // Back over the one it came from: that is in front again at once, and knows by itself where the mouse is.
+    if (on == window) { if (pullFront) { pullFront = nil; [on orderFront:nil]; pullCovers(NO); } return; }
+    pullWait = [NSTimer timerWithTimeInterval:PULL_REST repeats:NO block:^(NSTimer *t) { pullWait = nil; if (!to || pullOver != to || !pullCard) return; pullFront = to; [to orderFront:nil]; atDesk(from, ^{ pullCovers(YES); }); }]; [NSRunLoop.mainRunLoop addTimer:pullWait forMode:NSRunLoopCommonModes];
+}
+static void pullGone(void) { [pullCard orderOut:nil]; pullCard = nil; pullPic = nil; pullOf = 0; [pullWait invalidate]; pullWait = nil; pullOver = pullFront = nil; }
+// Given up, or back in its window: that one is in front as before.
+static void pullBack(void) { BOOL was = pullFront != nil; pullGone(); if (was) { [window orderFront:nil]; pullCovers(NO); } }
+static void pullDrawn(void) {
+    NSView *v = pullCard.contentView; NSTextField *t = v.subviews.firstObject; NSImageView *i = v.subviews.lastObject; BOOL big = pullPic && !pullSmall; CGFloat w = big ? 260 : MIN(230, ceil(t.fittingSize.width)) + 28, h = big ? 196 : 34;
+    if (i.hidden == big || pullCard.frame.size.width != w) { [pullCard setContentSize:NSMakeSize(w, h)]; v.layer.cornerRadius = big ? 12 : 9; t.frame = NSMakeRect(14, h - (big ? 23 : 26), w - 28, 18); i.hidden = !big; i.frame = NSMakeRect(0, 0, 260, 168); i.image = pullPic; [pullCard invalidateShadow]; } pullTo();
+}
+static void pullShown(NSString *says, NSInteger nr, BOOL small) {
+    if (!says.length) return; pullSmall = small; if (pullCard) return pullDrawn(); NSTextField *t = [NSTextField labelWithString:says.length > 60 ? [[says substringToIndex:58] stringByAppendingString:@"…"] : says]; t.font = [NSFont systemFontOfSize:13]; t.lineBreakMode = NSLineBreakByTruncatingTail;
+    pullCard = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 60, 34) styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO]; pullCard.releasedWhenClosed = NO; pullCard.opaque = NO; pullCard.backgroundColor = NSColor.clearColor; pullCard.hasShadow = YES; pullCard.ignoresMouseEvents = YES; pullCard.level = NSFloatingWindowLevel; pullCard.appearance = window.appearance;
+    NSVisualEffectView *v = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 60, 34)]; v.material = NSVisualEffectMaterialPopover; v.state = NSVisualEffectStateActive; v.wantsLayer = YES; v.layer.cornerCurve = kCACornerCurveContinuous; v.layer.masksToBounds = YES; NSImageView *i = [NSImageView new]; i.imageScaling = NSImageScaleAxesIndependently; i.hidden = YES; [v addSubview:t]; [v addSubview:i]; pullCard.contentView = v; pullDrawn(); [pullCard orderFront:nil];
+    // The upper part of the page, as it looks now. One that sleeps has no picture and stays a card.
+    WKWebView *w = views[@(nr)]; NSRect r = w.bounds; if (!w || r.size.width < 40 || r.size.height < 40) return; pullOf = nr; r.size.height = MIN(r.size.height, r.size.width * 168 / 260); if (!w.isFlipped) r.origin.y = w.bounds.size.height - r.size.height; WKSnapshotConfiguration *c = [WKSnapshotConfiguration new]; c.rect = r; c.snapshotWidth = @520;
+    [w takeSnapshotWithConfiguration:c completionHandler:^(NSImage *p, NSError *e) { if (!p || !pullCard || pullOf != nr) return; pullPic = p; pullDrawn(); }];
 }
 // Over which window the mouse holds a tab, by the place that the interface it came from gives. The one on top counts.
 static void whichWindow(NSDictionary *d) {
-    if ([d[@"end"] boolValue]) pullGone(); else pullShown(words(d[@"says"]));
-    NSView *in = window.contentView; double x = [d[@"x"] doubleValue], y = [d[@"y"] doubleValue]; NSPoint p = [window convertPointToScreen:NSMakePoint(x, in.bounds.size.height - y)]; NSWindow *on = nil; NSMutableArray *all = [NSApp.orderedWindows mutableCopy] ?: [NSMutableArray new]; for (TinyDesk *t in desks.allValues) if (![all containsObject:t->window]) [all addObject:t->window]; if (![all containsObject:window]) [all insertObject:window atIndex:0];
+    NSView *in = window.contentView; double x = [d[@"x"] doubleValue], y = [d[@"y"] doubleValue]; NSPoint p = [window convertPointToScreen:NSMakePoint(x, in.bounds.size.height - y)]; NSWindow *on = nil; NSMutableArray *all = [NSApp.orderedWindows mutableCopy] ?: [NSMutableArray new]; for (TinyDesk *t in desks.allValues) if (![all containsObject:t->window]) [all addObject:t->window]; if (![all containsObject:window]) [all insertObject:window atIndex:0]; NSWindow *top = pullFront; if (top) { [all removeObject:top]; [all insertObject:top atIndex:0]; }
     for (NSWindow *w in all) { if (w.miniaturized || (!trying() && (!w.visible || !w.onActiveSpace)) || !NSPointInRect(p, w.frame)) continue; BOOL ours = w == window; for (TinyDesk *t in desks.allValues) if (t->window == w) ours = YES; if (ours) { on = w; break; } }
-    NSPoint q = on ? [on convertPointFromScreen:p] : NSZeroPoint; BOOL far = !NSPointInRect(p, NSInsetRect(window.frame, -24, -24)); tell(@{ @"k": @"carried", @"to": @(on ? deskWith(on) : 0), @"x": @(q.x), @"y": @(on.contentView.bounds.size.height - q.y), @"end": @([d[@"end"] boolValue]), @"far": @(far), @"ids": d[@"ids"] ?: @[], @"nr": d[@"nr"] ?: @0, @"at": @{ @"x": @(p.x - 110), @"y": @(p.y + 60), @"top": @YES } });
+    // Over the tabs of another window it goes in among them, also anywhere in one that has none yet. Over its page it comes to stand beside that.
+    NSPoint q = on ? [on convertPointFromScreen:p] : NSZeroPoint; double low = on.contentView.bounds.size.height - q.y; BOOL past = NO; if (on && on != window) { TinyDesk *t = desks[@(deskWith(on))]; NSArray *s = t->placed[@"side"]; BOOL some = NO; for (NSNumber *k in t->views) if (k.integerValue > FACE && k.integerValue < TRY) some = YES; past = some && s.count == 4 && !NSPointInRect(NSMakePoint(q.x, low), NSInsetRect(NSMakeRect([s[0] doubleValue], [s[1] doubleValue], [s[2] doubleValue], [s[3] doubleValue]), -6, -6)); }
+    NSArray *ids = [d[@"ids"] isKindOfClass:NSArray.class] ? d[@"ids"] : @[]; if ([d[@"end"] boolValue]) pullGone(); else { pullRests(on); } if (![d[@"end"] boolValue]) pullShown(words(d[@"says"]), [ids.firstObject integerValue], on && on != window && !past);
+    BOOL far = !NSPointInRect(p, NSInsetRect(window.frame, -24, -24)); tell(@{ @"k": @"carried", @"to": @(on ? deskWith(on) : 0), @"x": @(q.x), @"y": @(low), @"end": @([d[@"end"] boolValue]), @"far": @(far), @"page": @(past), @"group": @([d[@"group"] boolValue]), @"ids": ids, @"nr": d[@"nr"] ?: @0, @"at": @{ @"x": @(p.x - 110), @"y": @(p.y + 60), @"top": @YES } });
 }
+// With a window that was in front gone, the Mac doesn't always give the keyboard to the next one. That looks alive, and keys of the menus work in it, but there is no
+// cursor in its fields, and what is typed goes nowhere. So the one on top gets it. Not while another app is in front, and never away from one that has it.
+static void keysGoOn(void) {
+    if (!NSApp.active || (NSApp.keyWindow && NSApp.keyWindow.visible)) return; NSWindow *next = nil; NSMutableArray *own = [NSMutableArray arrayWithObject:window]; for (TinyDesk *t in desks.allValues) if (t->window) [own addObject:t->window];
+    for (NSWindow *w in NSApp.orderedWindows) if ([own containsObject:w] && !w.miniaturized && (trying() || (w.visible && w.onActiveSpace))) { next = w; break; } if (!next && trying()) next = window; [(next.attachedSheet ?: next) makeKeyWindow];
+}
+// The same for whatever else closes: a small app that goes back into the browser, the list of passwords, a page that opened in a window of its own.
+__attribute__((constructor)) static void keysAfter(void) { @autoreleasepool { [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification object:nil queue:nil usingBlock:^(NSNotification *n) { dispatch_async(dispatch_get_main_queue(), ^{ if (window) atDesk(deskFront, ^{ keysGoOn(); }); }); }]; } }
 // Closes the window at hand for good. What goes on beyond it moves to another one: tests of the chat, questions that wait, and small apps with windows of their own.
 static void shutWindow(NSInteger to) {
     TinyDesk *t = desks[@(to)]; if (!t) return; NSWindow *w = window;
@@ -125,6 +156,8 @@ static void shutWindow(NSInteger to) {
     NSArray *asks_ = questions.copy; atDesk(to, ^{ for (TinyAsk *q in asks_) showToast(q); });
     if (floating && views[@(floating)]) videoBack(); for (TinyNote *n in notes) { [n.clock invalidate]; n.clock = nil; } noOffer(); for (NSNumber *k in views.allKeys) letGo(k);
     extWindow(NO); w.delegate = nil; if (w.frameAutosaveName.length) { NSRect f = t->window.frame; [w setFrameAutosaveName:@""]; [t->window setFrameAutosaveName:@"theseus"]; if (!NSEqualRects(f, t->window.frame)) [t->window setFrame:f display:YES]; } [w close]; changeWith([TinyDesk new]); if (deskFront == deskNow) atDesk(to, ^{ deskSeen(); });
+    // At once, and by keysAfter again once the Mac is through with it.
+    atDesk(to, ^{ keysGoOn(); });
 }
 // For tests: all windows, from the first number on.
 static void desksTold(void) {

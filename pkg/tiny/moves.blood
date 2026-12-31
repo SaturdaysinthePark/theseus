@@ -7,7 +7,7 @@ const MOST_PLACES: u64 = 5000
 fn kids_of(v: std.json.Value, key: str) -> Vec<std.json.Value> { list_in(v.get(key) ?? std.json.Value.Null) }
 fn is_web(u: str) -> bool { u.starts_with("http") }
 
-struct Arc { items: Map<str, std.json.Value> = Map.new(), seen: Set<str> = Set.new(), out: Vec<str> = [], space: str = "", fav: bool = false, box: str = "", path: Vec<str> = [] }
+struct Arc { items: Map<str, std.json.Value> = Map.new(), seen: Set<str> = Set.new(), out: Vec<str> = [], space: str = "", fav: bool = false, box: str = "", path: Vec<str> = [], look: str = "" }
 /// One thing of the sidebar and all that lies in it: a tab that was kept, or a folder. `box` is the folder that a tab lies in, and `path` the names on
 /// the way there, from the outermost: two folders may have one name.
 fn Arc.go(mut a: Arc, id: str, folder: str, deep: u32) {
@@ -16,7 +16,7 @@ fn Arc.go(mut a: Arc, id: str, folder: str, deep: u32) {
     let own = text_of(x, "title")
     let tab = (x.get("data") ?? std.json.Value.Null).get("tab") ?? std.json.Value.Null
     let url = text_of(tab, "savedURL")
-    if is_web(url) { a.out.push("{\"url\":${quoted(url)},\"title\":${quoted(if own != "" { own.clone() } else { text_of(tab, "savedTitle") })},\"folder\":${quoted(if folder != "" { folder.clone() } else { a.space.clone() })},\"space\":${quoted(a.space)},\"own\":${quoted(own)},\"box\":${quoted(a.box)},\"path\":[${std.text.join([quoted(p) for p in a.path], ",")}],\"fav\":${a.fav}}") }
+    if is_web(url) { a.out.push("{\"url\":${quoted(url)},\"title\":${quoted(if own != "" { own.clone() } else { text_of(tab, "savedTitle") })},\"folder\":${quoted(if folder != "" { folder.clone() } else { a.space.clone() })},\"space\":${quoted(a.space)},\"own\":${quoted(own)},\"box\":${quoted(a.box)},\"path\":[${std.text.join([quoted(p) for p in a.path], ",")}],\"fav\":${a.fav}${a.look}}") }
     // Two pages side by side are no folder, and neither is what holds a whole space.
     let data = x.get("data") ?? std.json.Value.Null
     let box = deep > 0 && tab.get_view("savedURL").is_none() && data.get_view("splitView").is_none() && (own != "" || data.get_view("list").is_some())
@@ -26,6 +26,14 @@ fn Arc.go(mut a: Arc, id: str, folder: str, deep: u32) {
     for k in strings_of(x, "childrenIds") { a.go(k, name, deep + 1) }
     a.box = was.0
     a.path = was.1
+}
+/// The emoji and the colour of a space, where there are any.
+fn arc_look(v: std.json.Value) -> str {
+    let sign = text_of(v.get("iconType") ?? std.json.Value.Null, "emoji_v2")
+    let c = ((v.get("windowTheme") ?? std.json.Value.Null).get("primaryColorPalette") ?? std.json.Value.Null).get("midTone") ?? std.json.Value.Null
+    let part: fn(std.json.Value, str) -> str = { c, k => let n = (std.num.max(0.0, std.num.min(1.0, float_of(c, k))) * 255.0).to_u64(); let hex = "0123456789abcdef"; let (h, l) = (n / 16, n % 16); "${hex[h..h + 1]}${hex[l..l + 1]}" }
+    let tint = if c.get_view("red").is_some() && c.get_view("green").is_some() && c.get_view("blue").is_some() { "#${part(c, "red")}${part(c, "green")}${part(c, "blue")}" } else { "" }
+    "${if sign == "" { "" } else { ",\"sign\":${quoted(sign)}" }}${if tint == "" { "" } else { ",\"tint\":\"$tint\"" }}"
 }
 /// Favorites first, then what is pinned in each space, under the name of the space.
 fn arc_places(text: str) -> str {
@@ -40,6 +48,7 @@ fn arc_places(text: str) -> str {
     for s in kids_of(boxes[at], "spaces") {
         let l = if s.get_view("newContainerIDs").is_some() { kids_of(s, "newContainerIDs") } else { kids_of(s, "containerIDs") }
         a.space = text_of(s, "title")
+        a.look = arc_look(s.get("customInfo") ?? std.json.Value.Null)
         for i in 1..l.len() { if (l[i - 1].as_str() ?? "") == "pinned" || l[i - 1].get_view("pinned").is_some() { if l[i].as_str() is .Some(id) { let start = id.clone(); a.go(start, "", 0) } } }
     }
     "[${std.text.join(a.out, ",")}]"
@@ -117,6 +126,10 @@ test "the sidebar of Arc" {
     let one = "{\"sidebar\":{\"containers\":[{\"global\":{}},{\"spaces\":[\"s\",{\"id\":\"s\",\"title\":\"Work\",\"newContainerIDs\":[{\"pinned\":{}},\"P\",{\"unpinned\":{}},\"U\"]}],\"topAppsContainerIDs\":[{\"default\":true},\"T\"],\"items\":[\"T\",{\"id\":\"T\",\"childrenIds\":[\"a\"]},{\"id\":\"P\",\"childrenIds\":[\"f\",\"P\"]},{\"id\":\"f\",\"title\":\"Folder\",\"childrenIds\":[\"b\"]},{\"id\":\"a\",\"data\":{\"tab\":{\"savedURL\":\"https://a.example/\",\"savedTitle\":\"A\"}}},{\"id\":\"b\",\"title\":\"Mine\",\"data\":{\"tab\":{\"savedURL\":\"https://b.example/\",\"savedTitle\":\"B\"}}},{\"id\":\"U\",\"data\":{\"tab\":{\"savedURL\":\"https://no.example/\"}}}]}]}}"
     assert arc_places(one) == "[{\"url\":\"https://a.example/\",\"title\":\"A\",\"folder\":\"\",\"space\":\"\",\"own\":\"\",\"box\":\"\",\"path\":[],\"fav\":true},{\"url\":\"https://b.example/\",\"title\":\"Mine\",\"folder\":\"Folder\",\"space\":\"Work\",\"own\":\"Mine\",\"box\":\"f\",\"path\":[\"Folder\"],\"fav\":false}]"
     for no in ["", "{", "[]", "{\"sidebar\":\"x\"}", "{\"sidebar\":{\"containers\":{\"spaces\":1}}}", "{\"sidebar\":{\"containers\":[{\"spaces\":\"x\",\"items\":7}]}}"] { assert arc_places(no) == "[]" }
+}
+test "the look of a space of Arc" {
+    assert arc_look(std.json.Value.parse("{\"iconType\":{\"emoji_v2\":\"🚀\"},\"windowTheme\":{\"primaryColorPalette\":{\"midTone\":{\"red\":1,\"green\":0.5,\"blue\":-3,\"alpha\":1}}}}") ?? std.json.Value.Null) == ",\"sign\":\"🚀\",\"tint\":\"#ff7f00\""
+    assert arc_look(std.json.Value.Null) == "" && arc_look(std.json.Value.parse("{\"iconType\":{\"icon\":\"star\"},\"windowTheme\":7}") ?? std.json.Value.Null) == ""
 }
 test "folders in folders of Arc" {
     let tab: fn(str) -> str = { id => "{\"id\":\"$id\",\"data\":{\"tab\":{\"savedURL\":\"https://$id.example/\"}}}" }

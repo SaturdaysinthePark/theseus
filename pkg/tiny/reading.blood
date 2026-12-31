@@ -155,6 +155,8 @@ fn Tiny.read_tabs(mut b: Tiny, id: u32, which: Vec<str>, asks: str) needs { Web,
     let out: Vec<str> = []
     let ids: Vec<u32> = []
     for t in b.tabs {
+        // All tabs are those in sight. One of another space only when it was named by its number.
+        if !b.in_sight(t) && !which.contains("#${t.id}") { continue }
         if t.url == "" || !t.url.starts_with("http") { continue }
         let name = "${std.text.lower(t.title)} ${std.text.lower(t.url)}"
         let named = which.any({ w => w.trim() != "" && !w.starts_with("#") && name.contains(std.text.lower(w.trim())) }) || t.id == b.active && which.contains("#${t.id}")
